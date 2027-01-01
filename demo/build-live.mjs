@@ -25,9 +25,10 @@ function swap(a, b) {
 
 // On the public pages the logo goes back to the website.
 function linkLogo() {
+  s = s.replace(/data:image\/png;base64,[A-Za-z0-9+/=]+/g, "logo.png"); // the local panel carries it inline
   swap('<div class="brand">', '<a class="brand" href="./" aria-label="Veto Window, back to the website">');
   swap("      Veto Window\n    </div>", "      Veto Window\n    </a>");
-  swap("  .brand svg { display: block; }", "  .brand svg { display: block; }\n  a.brand { color: inherit; text-decoration: none; min-height: 44px; border-radius: 8px; }\n  a.brand:hover { text-decoration: underline; text-underline-offset: 4px; }");
+  swap("  .brand img { display: block; }", "  .brand img { display: block; }\n  a.brand { color: inherit; text-decoration: none; min-height: 44px; border-radius: 8px; }\n  a.brand:hover { text-decoration: underline; text-underline-offset: 4px; }");
 }
 
 const CONFIG = {
@@ -172,6 +173,7 @@ swap("</style>", `  .start, .mine { background: var(--paper); border: 1px solid 
   .modenote { color: var(--ink-2); margin: 0 0 18px; max-width: 46em; }
   .site { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 18px; margin: 0 0 16px; font-size: 15px; }
   .site .brand { margin-right: auto; } .site a:not(.brand) { display: inline-flex; align-items: center; min-height: 44px; }
+  @media (max-width: 480px) { .site { gap: 4px 12px; font-size: 14px; } .site .brand { gap: 7px; font-size: 16px; } }
   .mine { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 36px; }
   .mine h2 { font-size: 17px; margin: 0; color: var(--ink); }
   .mine > p, .mine .row { grid-column: 1 / -1; margin: 0; }
