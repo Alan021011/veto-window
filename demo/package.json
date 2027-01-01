@@ -6,7 +6,7 @@
   "scripts": {
     "setup": "node setup.mjs",
     "demo": "node demo.mjs",
-    "watch": "node guardian-watch.mjs"
+    "panel": "node panel.mjs"
   },
   "engines": { "node": ">=20" },
   "dependencies": {

@@ -30,7 +30,7 @@ The guardian can only **remove** a payment, never add or speed one up, and it ha
 | Path | What | Author |
 |---|---|---|
 | `contracts/veto-window` | **the Veto Window policy** (`lib.rs`, `storage.rs`) + 33 unit tests (`test.rs`) | this project |
-| `demo/` | Node scripts: deploy everything on testnet and run the scenarios | this project |
+| `demo/` | Node scripts: deploy everything on testnet (`setup`), run the scenarios (`demo`), guardian web panel (`panel`) | this project |
 | `docs/THREAT_MODEL.md` | design and threats T1–T15 | this project |
 | `contracts/account`, `ed25519-verifier`, `spending-limit-policy`, `recipient-guard-policy` | **unmodified copies** of OpenZeppelin's `examples/multisig-smart-account` contracts (MIT, tag `v0.9.0-rc.2`), vendored so everything builds from one repo | OpenZeppelin |
 
@@ -41,7 +41,7 @@ The policy depends on `stellar-accounts` from OpenZeppelin/stellar-contracts **v
 Requirements: Rust with the `wasm32v1-none` target, **Stellar CLI ≥ 30.0.0**, Node ≥ 20.
 
 ```bash
-git clone <this repo> && cd veto-window
+git clone https://github.com/Alan021011/veto-window.git && cd veto-window
 
 # 1. Build all contracts (must be `stellar contract build`: soroban-sdk 30 refuses plain cargo builds)
 stellar contract build
@@ -56,7 +56,16 @@ npm run setup
 
 # 4. Run the scenarios (~2 minutes, most of it the 1-minute veto window)
 npm run demo
+
+# 5. Optional: the guardian panel, a local web page to try it by hand
+npm run panel          # then open http://localhost:8787
 ```
+
+### Guardian panel
+
+`npm run panel` starts a small local server (127.0.0.1 only) with a page that watches the policy live: pending large payments with their veto-window countdown, a **Veto** button for the guardian, and buttons to act as the agent (pay, propose, execute). Every action links to its transaction on stellar.expert, and refusals show the contract error.
+
+![Guardian panel: a 50 XLM proposal inside its veto window, and an early payment attempt refused with #4107](docs/panel.jpg)
 
 ### Environment variables (all optional, no secrets)
 
