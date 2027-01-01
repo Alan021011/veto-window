@@ -16,6 +16,12 @@
 //! guardians can veto, and the owner (the account's admin rule) can
 //! fast-track a proposal it has checked.
 //!
+//! **Keyless mode:** on a context rule with no signers, nobody's signature can
+//! move money. Every payment must be a matured, unvetoed proposal (small ones
+//! too), and anyone may submit it once it has matured. Such a rule must carry
+//! its own budget and allowlist ([`VetoWindow::set_limits`]); without them it
+//! refuses everything.
+//!
 //! A guardian can only remove a payment, never add or speed one up. The
 //! agent can only propose. Parameters change, and proposals are fast-tracked,
 //! only with the smart account's own authorization (its admin rule). See
@@ -36,7 +42,7 @@ use stellar_accounts::{
     smart_account::{ContextRule, ContextRuleType, Signer},
 };
 
-pub use storage::{Config, DelayTier, Pending, VetoWindowAccountParams, VetoWindowError};
+pub use storage::{Config, DelayTier, Limits, Pending, VetoWindowAccountParams, VetoWindowError};
 use storage::*;
 
 #[contract]
@@ -58,7 +64,12 @@ impl Policy for VetoWindow {
         smart_account: Address,
     ) {
         smart_account.require_auth();
-        if authenticated_signers.is_empty() {
+        // Keyless mode: a rule with no signers at all. Nobody holds a key that
+        // can move money on it; only matured, unvetoed proposals can execute,
+        // and anyone may submit them (the funds can only go to the proposed
+        // recipient, for the proposed amount).
+        let keyless = context_rule.signers.is_empty();
+        if authenticated_signers.is_empty() && !keyless {
             panic_with_error!(e, VetoWindowError::NotAllowed)
         }
         let config = get_config(e, &smart_account, context_rule.id);
@@ -82,7 +93,19 @@ impl Policy for VetoWindow {
             panic_with_error!(e, VetoWindowError::InvalidAmount)
         }
 
+        // The rule's own budget and allowlist, when the owner set them. A
+        // keyless rule cannot work without them.
+        match get_limits(e, &smart_account, context_rule.id) {
+            Some(limits) => charge_limits(e, &smart_account, context_rule.id, &limits, &to, amount),
+            None if keyless => panic_with_error!(e, VetoWindowError::LimitsRequired),
+            None => {}
+        }
+
         if amount <= config.threshold {
+            // Without a signer, a small payment would be open to anyone.
+            if keyless {
+                panic_with_error!(e, VetoWindowError::NotAllowed)
+            }
             emit_small_payment(e, &smart_account, context_rule.id, &to, amount);
             return;
         }
@@ -146,6 +169,10 @@ impl VetoWindow {
             panic_with_error!(e, VetoWindowError::BelowThreshold)
         }
         let pending = add_pending(e, &smart_account, context_rule_id, &config, &to, amount, &memo);
+        // Refuse early what could never execute (the panic undoes the write).
+        if let Some(limits) = get_limits(e, &smart_account, context_rule_id) {
+            check_proposal_limits(e, &smart_account, context_rule_id, &limits, &pending);
+        }
         emit_proposed(e, &smart_account, context_rule_id, &pending);
         pending.id
     }
@@ -202,7 +229,9 @@ impl VetoWindow {
 
     /// Changes agent, guardian, threshold, delay or expiry. Only the smart
     /// account itself (through its admin rule) can call this. Open proposals
-    /// keep the unlock and expiry ledgers they were created with.
+    /// keep the unlock and expiry ledgers they were created with, unless the
+    /// agent changes: then all of them are deleted, so a replaced (perhaps
+    /// leaked) key leaves nothing behind that could still be paid.
     pub fn set_params(
         e: &Env,
         smart_account: Address,
@@ -212,9 +241,30 @@ impl VetoWindow {
         smart_account.require_auth();
         let old = get_config(e, &smart_account, context_rule_id);
         validate_params(e, &params);
+        if params.agent != old.agent {
+            clear_open(e, &smart_account, context_rule_id);
+        }
         let config = Config::from_params(old.token, &params);
         set_config(e, &smart_account, context_rule_id, &config);
         emit_params_updated(e, &smart_account, context_rule_id, &config);
+    }
+
+    /// Sets the rule's own budget and allowlist (smart account auth, its
+    /// admin rule). Required on a keyless rule, optional on others. They
+    /// apply to every payment of the rule, fast-tracked ones included. Open
+    /// proposals were made under the old limits, so all of them are deleted;
+    /// what was already spent still counts.
+    pub fn set_limits(e: &Env, smart_account: Address, context_rule_id: u32, limits: Limits) {
+        smart_account.require_auth();
+        get_config(e, &smart_account, context_rule_id);
+        validate_limits(e, &limits);
+        clear_open(e, &smart_account, context_rule_id);
+        storage::set_limits(e, &smart_account, context_rule_id, &limits);
+        emit_limits_set(e, &smart_account, context_rule_id, &limits);
+    }
+
+    pub fn get_limits(e: &Env, smart_account: Address, context_rule_id: u32) -> Option<Limits> {
+        storage::get_limits(e, &smart_account, context_rule_id)
     }
 
     pub fn get_config(e: &Env, smart_account: Address, context_rule_id: u32) -> Config {
@@ -232,6 +282,22 @@ fn decode_arg<T: TryFromVal<Env, Val>>(e: &Env, args: &Vec<Val>, index: u32) -> 
     args.get(index)
         .and_then(|v| T::try_from_val(e, &v).ok())
         .unwrap_or_else(|| panic_with_error!(e, VetoWindowError::NotAllowed))
+}
+
+fn validate_limits(e: &Env, l: &Limits) {
+    let mut ok = l.max_per_window > 0
+        && l.window_ledgers >= 1
+        && l.window_ledgers <= MAX_WINDOW_LEDGERS
+        && !l.recipients.is_empty()
+        && l.recipients.len() <= MAX_RECIPIENTS;
+    for (i, a) in l.recipients.iter().enumerate() {
+        if l.recipients.first_index_of(&a) != Some(i as u32) {
+            ok = false;
+        }
+    }
+    if !ok {
+        panic_with_error!(e, VetoWindowError::InvalidParams)
+    }
 }
 
 fn validate_params(e: &Env, p: &VetoWindowAccountParams) {

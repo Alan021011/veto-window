@@ -17,8 +17,8 @@ use soroban_sdk::{
 use stellar_accounts::smart_account::{ContextRule, ContextRuleType, Signer};
 
 use crate::{
-    storage::{self, VetoWindowStorageKey, MAX_GUARDIANS, MAX_MEMO_LEN, MAX_OPEN_PROPOSALS, MIN_DELAY_LEDGERS},
-    DelayTier, VetoWindow, VetoWindowAccountParams, VetoWindowClient, VetoWindowError,
+    storage::{self, VetoWindowStorageKey, MAX_GUARDIANS, MAX_MEMO_LEN, MAX_OPEN_PROPOSALS, MAX_RECIPIENTS, MAX_SPENDS, MAX_WINDOW_LEDGERS, MIN_DELAY_LEDGERS},
+    DelayTier, Limits, VetoWindow, VetoWindowAccountParams, VetoWindowClient, VetoWindowError,
 };
 
 #[contract]
@@ -29,6 +29,7 @@ const THRESHOLD: i128 = 100;
 const DELAY: u32 = 20;
 const EXPIRY: u32 = 50;
 const BIG: i128 = 1_000;
+const WINDOW: u32 = 500;
 
 struct F {
     e: Env,
@@ -1001,4 +1002,363 @@ fn frozen_flag_outlives_the_longest_proposal() {
         let ttl = f.e.storage().persistent().get_ttl(&storage::VetoWindowStorageKey::Frozen(f.account.clone(), RULE_ID));
         assert!(ttl >= storage::MAX_DELAY_LEDGERS + storage::MAX_EXPIRY_LEDGERS);
     });
+}
+
+// ---------- keyless mode: a rule with no signers ----------
+
+impl F {
+    fn limits(&self) -> Limits {
+        Limits { max_per_window: 3 * BIG, window_ledgers: WINDOW, recipients: vec![&self.e, self.shop.clone()] }
+    }
+    /// Installed, with the limits a keyless rule needs.
+    fn keyless() -> Self {
+        let f = Self::installed();
+        f.c.set_limits(&f.account, &RULE_ID, &f.limits());
+        f
+    }
+    fn try_propose(&self, to: &Address, amount: i128) -> Result<u64, Error> {
+        match self.c.try_propose(&self.account, &RULE_ID, &MuxedAddress::from(to), &amount, &self.memo()) {
+            Ok(id) => Ok(id.unwrap()),
+            Err(Ok(e)) => Err(e),
+            Err(Err(e)) => panic!("invoke error {e:?}"),
+        }
+    }
+    /// Proposes, waits and pays with nobody's signature.
+    fn propose_and_pay(&self, amount: i128) -> Result<(), Error> {
+        self.try_propose(&self.shop, amount)?;
+        self.advance(DELAY);
+        self.pay_keyless(&self.shop, amount)
+    }
+    fn keyless_rule(&self) -> ContextRule {
+        let mut r = self.rule.clone();
+        r.signers = Vec::new(&self.e);
+        r.signer_ids = Vec::new(&self.e);
+        r
+    }
+    /// `enforce` on the keyless rule, with nobody's signature.
+    fn pay_keyless(&self, to: &Address, amount: i128) -> Result<(), Error> {
+        let ctx = self.transfer(to, amount);
+        match self.c.try_enforce(&ctx, &Vec::new(&self.e), &self.keyless_rule(), &self.account) {
+            Ok(_) => Ok(()),
+            Err(Ok(e)) => Err(e),
+            Err(Err(e)) => panic!("invoke error {e:?}"),
+        }
+    }
+}
+
+#[test]
+fn keyless_small_payment_is_refused() {
+    let f = F::keyless();
+    assert_eq!(f.pay_keyless(&f.shop, 1), Err(err(VetoWindowError::NotAllowed)));
+    assert_eq!(f.pay_keyless(&f.shop, THRESHOLD), Err(err(VetoWindowError::NotAllowed)));
+}
+
+#[test]
+fn keyless_large_payment_needs_a_matured_proposal() {
+    let f = F::keyless();
+    assert_eq!(f.pay_keyless(&f.shop, BIG), Err(err(VetoWindowError::NoMatchingProposal)));
+    f.propose(&f.shop, BIG);
+    assert_eq!(f.pay_keyless(&f.shop, BIG), Err(err(VetoWindowError::ProposalNotMatured)));
+    f.advance(DELAY);
+    assert_eq!(f.pay_keyless(&f.mallory, BIG), Err(err(VetoWindowError::RecipientNotAllowed)));
+    assert_eq!(f.pay_keyless(&f.shop, BIG + 1), Err(err(VetoWindowError::NoMatchingProposal)));
+    assert_eq!(f.pay_keyless(&f.shop, BIG), Ok(()));
+    assert_eq!(f.pay_keyless(&f.shop, BIG), Err(err(VetoWindowError::NoMatchingProposal)));
+}
+
+#[test]
+fn keyless_vetoed_or_frozen_never_executes() {
+    let f = F::keyless();
+    let id = f.propose(&f.shop, BIG);
+    f.c.cancel(&f.account, &RULE_ID, &f.guardian, &id);
+    f.advance(DELAY);
+    assert_eq!(f.pay_keyless(&f.shop, BIG), Err(err(VetoWindowError::NoMatchingProposal)));
+    f.propose(&f.shop, BIG);
+    f.advance(DELAY);
+    f.c.emergency_stop(&f.account, &RULE_ID, &f.guardian);
+    assert_eq!(f.pay_keyless(&f.shop, BIG), Err(err(VetoWindowError::Frozen)));
+}
+
+#[test]
+fn rule_with_signers_still_needs_one() {
+    // Keyless mode is only for rules with no signers at all: a rule that has
+    // signers but got no signature is still refused, even for a matured proposal.
+    let f = F::installed();
+    f.propose(&f.shop, BIG);
+    f.advance(DELAY);
+    let ctx = f.transfer(&f.shop, BIG);
+    let r = f.c.try_enforce(&ctx, &Vec::new(&f.e), &f.rule, &f.account);
+    assert_eq!(r.err().unwrap().ok(), Some(err(VetoWindowError::NotAllowed)));
+}
+
+#[test]
+fn keyless_rule_without_limits_refuses_everything() {
+    let f = F::installed();
+    assert_eq!(f.propose_and_pay(BIG), Err(err(VetoWindowError::LimitsRequired)));
+    f.c.set_limits(&f.account, &RULE_ID, &f.limits());
+    assert_eq!(f.propose_and_pay(BIG), Ok(()));
+}
+
+#[test]
+fn limits_cap_what_leaves_in_any_window() {
+    let f = F::keyless();
+    // Four fit one by one, and nobody vetoes any: only three can leave.
+    for _ in 0..4 {
+        f.propose(&f.shop, BIG);
+    }
+    f.advance(DELAY);
+    let paid_at = f.now();
+    for _ in 0..3 {
+        assert_eq!(f.pay_keyless(&f.shop, BIG), Ok(()));
+    }
+    assert_eq!(f.pay_keyless(&f.shop, BIG), Err(err(VetoWindowError::LimitExceeded)));
+    // Rolling: they leave the window exactly WINDOW ledgers later.
+    f.advance(paid_at + WINDOW - 1 - f.now() - DELAY);
+    f.propose(&f.shop, BIG);
+    f.advance(DELAY);
+    assert_eq!(f.now(), paid_at + WINDOW - 1);
+    assert_eq!(f.pay_keyless(&f.shop, BIG), Err(err(VetoWindowError::LimitExceeded)));
+    f.advance(1);
+    assert_eq!(f.pay_keyless(&f.shop, BIG), Ok(()));
+}
+
+#[test]
+fn proposals_that_no_longer_fit_the_budget_are_refused_at_once() {
+    let f = F::keyless();
+    for _ in 0..2 {
+        assert_eq!(f.propose_and_pay(BIG), Ok(()));
+    }
+    let last = f.now();
+    // Exactly what is left is accepted; one unit more is refused.
+    assert!(f.try_propose(&f.shop, BIG).is_ok());
+    assert_eq!(f.try_propose(&f.shop, BIG + 1), Err(err(VetoWindowError::LimitExceeded)));
+    // A refused proposal takes no slot.
+    assert_eq!(f.c.get_pending(&f.account, &RULE_ID).len(), 1);
+    // It is accepted again once the spending lapses before the proposal does.
+    let lapses = last + WINDOW - DELAY - EXPIRY;
+    f.advance(lapses - 1 - f.now());
+    assert_eq!(f.try_propose(&f.shop, 3 * BIG), Err(err(VetoWindowError::LimitExceeded)));
+    f.advance(1);
+    assert!(f.try_propose(&f.shop, 3 * BIG).is_ok());
+    f.advance(DELAY + EXPIRY);
+    assert_eq!(f.pay_keyless(&f.shop, 3 * BIG), Ok(()));
+}
+
+#[test]
+fn open_proposals_reserve_no_budget() {
+    // On purpose: otherwise one proposal by a leaked key would block the rest.
+    let f = F::keyless();
+    f.propose(&f.shop, 3 * BIG);
+    f.propose(&f.shop, BIG);
+    f.advance(DELAY);
+    assert_eq!(f.pay_keyless(&f.shop, BIG), Ok(()));
+    assert_eq!(f.pay_keyless(&f.shop, 3 * BIG), Err(err(VetoWindowError::LimitExceeded)));
+}
+
+#[test]
+fn limits_refuse_unknown_recipients_and_oversized_proposals_early() {
+    let f = F::keyless();
+    let to = MuxedAddress::from(&f.mallory);
+    assert_eq!(
+        f.c.try_propose(&f.account, &RULE_ID, &to, &BIG, &f.memo()),
+        Err(Ok(err(VetoWindowError::RecipientNotAllowed)))
+    );
+    let to = MuxedAddress::from(&f.shop);
+    assert_eq!(
+        f.c.try_propose(&f.account, &RULE_ID, &to, &(3 * BIG + 1), &f.memo()),
+        Err(Ok(err(VetoWindowError::LimitExceeded)))
+    );
+}
+
+#[test]
+fn changing_the_limits_deletes_open_proposals() {
+    let f = F::keyless();
+    f.propose(&f.shop, BIG);
+    let id = f.propose(&f.shop, BIG);
+    f.advance(DELAY);
+    let mut l = f.limits();
+    l.max_per_window = 10 * BIG;
+    f.c.set_limits(&f.account, &RULE_ID, &l);
+    assert_eq!(f.c.get_pending(&f.account, &RULE_ID).len(), 0);
+    assert_eq!(f.pay_keyless(&f.shop, BIG), Err(err(VetoWindowError::NoMatchingProposal)));
+    assert!(f.c.try_approve(&f.account, &RULE_ID, &id).is_err());
+    // A rejected change deletes nothing.
+    f.propose(&f.shop, BIG);
+    l.max_per_window = 0;
+    assert!(f.c.try_set_limits(&f.account, &RULE_ID, &l).is_err());
+    assert_eq!(f.c.get_pending(&f.account, &RULE_ID).len(), 1);
+}
+
+#[test]
+fn fast_track_does_not_skip_the_limits() {
+    let f = F::keyless();
+    let id = f.propose(&f.shop, 3 * BIG);
+    f.propose(&f.shop, BIG);
+    f.advance(DELAY);
+    assert_eq!(f.pay_keyless(&f.shop, BIG), Ok(()));
+    f.c.approve(&f.account, &RULE_ID, &id);
+    assert_eq!(f.pay_keyless(&f.shop, 3 * BIG), Err(err(VetoWindowError::LimitExceeded)));
+}
+
+#[test]
+fn resetting_limits_does_not_forget_what_was_spent() {
+    let f = F::keyless();
+    for _ in 0..3 {
+        assert_eq!(f.propose_and_pay(BIG), Ok(()));
+    }
+    f.c.set_limits(&f.account, &RULE_ID, &f.limits());
+    assert_eq!(f.propose_and_pay(BIG), Err(err(VetoWindowError::LimitExceeded)));
+    // Widening the window counts payments the old window had let go.
+    f.advance(WINDOW);
+    let mut l = f.limits();
+    l.window_ledgers = 10 * WINDOW;
+    f.c.set_limits(&f.account, &RULE_ID, &l);
+    assert_eq!(f.propose_and_pay(BIG), Err(err(VetoWindowError::LimitExceeded)));
+}
+
+#[test]
+fn limits_also_bind_small_payments_on_a_normal_rule() {
+    let f = F::keyless(); // limits set; paid below through the rule with a signer
+    assert_eq!(f.pay(&f.mallory, 1), Err(err(VetoWindowError::RecipientNotAllowed)));
+    for _ in 0..30 {
+        assert_eq!(f.pay(&f.shop, THRESHOLD), Ok(()));
+    }
+    assert_eq!(f.pay(&f.shop, 1), Err(err(VetoWindowError::LimitExceeded)));
+}
+
+#[test]
+fn limits_bound_the_number_of_payments_per_window() {
+    let f = F::keyless();
+    for _ in 0..MAX_SPENDS {
+        assert_eq!(f.pay(&f.shop, 1), Ok(()));
+    }
+    assert_eq!(f.pay(&f.shop, 1), Err(err(VetoWindowError::LimitExceeded)));
+    f.advance(WINDOW);
+    assert_eq!(f.pay(&f.shop, 1), Ok(()));
+}
+
+#[test]
+fn only_the_account_can_set_limits() {
+    let f = F::installed();
+    for who in [&f.agent, &f.guardian, &f.mallory] {
+        f.only_auth(who, "set_limits", (f.account.clone(), RULE_ID, f.limits()).into_val(&f.e));
+        assert_eq!(f.c.try_set_limits(&f.account, &RULE_ID, &f.limits()), Err(Ok(auth_error())));
+    }
+    f.only_auth(&f.account, "set_limits", (f.account.clone(), RULE_ID, f.limits()).into_val(&f.e));
+    f.c.set_limits(&f.account, &RULE_ID, &f.limits());
+    assert_eq!(f.c.get_limits(&f.account, &RULE_ID), Some(f.limits()));
+}
+
+#[test]
+fn limits_are_validated() {
+    let f = F::installed();
+    let bad = |change: &dyn Fn(&mut Limits)| {
+        let mut l = f.limits();
+        change(&mut l);
+        assert_eq!(
+            f.c.try_set_limits(&f.account, &RULE_ID, &l),
+            Err(Ok(err(VetoWindowError::InvalidParams)))
+        );
+    };
+    bad(&|l| l.max_per_window = 0);
+    bad(&|l| l.window_ledgers = 0);
+    bad(&|l| l.window_ledgers = MAX_WINDOW_LEDGERS + 1);
+    bad(&|l| l.recipients = Vec::new(&f.e));
+    bad(&|l| l.recipients.push_back(f.shop.clone()));
+    bad(&|l| {
+        for _ in 0..MAX_RECIPIENTS {
+            l.recipients.push_back(Address::generate(&f.e));
+        }
+    });
+}
+
+#[test]
+fn replacing_the_agent_deletes_its_open_proposals() {
+    let f = F::installed();
+    f.propose(&f.shop, BIG);
+    f.advance(DELAY);
+    let mut p = f.params();
+    p.agent = Address::generate(&f.e);
+    f.c.set_params(&f.account, &RULE_ID, &p);
+    assert_eq!(f.c.get_pending(&f.account, &RULE_ID).len(), 0);
+    assert_eq!(f.pay(&f.shop, BIG), Err(err(VetoWindowError::NoMatchingProposal)));
+    // Same agent, other parameters changed: proposals stay.
+    f.propose(&f.shop, BIG);
+    p.threshold = THRESHOLD + 1;
+    f.c.set_params(&f.account, &RULE_ID, &p);
+    assert_eq!(f.c.get_pending(&f.account, &RULE_ID).len(), 1);
+}
+
+/// Random proposals, payments, waits and limit changes on a keyless rule,
+/// against a plain list of what was paid: no window ever holds more than the
+/// budget, and a proposal is refused only if it could never have been paid.
+#[test]
+fn random_keyless_operations_respect_the_budget() {
+    let mut seen = std::collections::BTreeMap::<&str, u32>::new();
+    for seed in 1..=40u64 {
+        let f = F::keyless();
+        let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+        let mut max = 3 * BIG;
+        let mut window = WINDOW;
+        let mut paid: std::vec::Vec<(u32, i128)> = std::vec::Vec::new();
+        // (amount, unlock, expiry)
+        let mut open: std::vec::Vec<(i128, u32, u32)> = std::vec::Vec::new();
+        let used = |paid: &[(u32, i128)], at: u32, window: u32| -> i128 {
+            paid.iter().filter(|(l, _)| l + window > at).map(|(_, a)| a).sum()
+        };
+        for _ in 0..200 {
+            let now = f.now();
+            let amount = [THRESHOLD + 1, BIG, 2 * BIG][rng.below(3) as usize];
+            let label = match rng.below(100) {
+                0..=34 => {
+                    open.retain(|p| p.2 >= now);
+                    let expiry = now + DELAY + EXPIRY;
+                    let want = if open.len() as u32 >= MAX_OPEN_PROPOSALS {
+                        Err(err(VetoWindowError::TooManyOpenProposals))
+                    } else if used(&paid, expiry, window) + amount > max {
+                        Err(err(VetoWindowError::LimitExceeded))
+                    } else {
+                        open.push((amount, now + DELAY, expiry));
+                        Ok(())
+                    };
+                    let over = want == Err(err(VetoWindowError::LimitExceeded));
+                    assert_eq!(f.try_propose(&f.shop, amount).map(|_| ()), want, "seed {seed}");
+                    if over { "proposal over budget" } else { "proposal" }
+                }
+                35..=74 => {
+                    let ready = open.iter().position(|p| p.0 == amount && now >= p.1 && now <= p.2);
+                    let fits = used(&paid, now, window) + amount <= max;
+                    let got = f.pay_keyless(&f.shop, amount);
+                    assert_eq!(got.is_ok(), fits && ready.is_some(), "seed {seed}: {got:?}");
+                    if got.is_ok() {
+                        open.remove(ready.unwrap());
+                        paid.push((now, amount));
+                        "paid"
+                    } else if !fits {
+                        assert_eq!(got, Err(err(VetoWindowError::LimitExceeded)));
+                        "payment over budget"
+                    } else {
+                        "no ready proposal"
+                    }
+                }
+                75..=77 => {
+                    max = (1 + rng.below(4) as i128) * BIG;
+                    window = WINDOW / 2 * (1 + rng.below(3) as u32);
+                    let l = Limits { max_per_window: max, window_ledgers: window, ..f.limits() };
+                    f.c.set_limits(&f.account, &RULE_ID, &l);
+                    open.clear();
+                    "limits changed"
+                }
+                _ => {
+                    f.advance(rng.below(DELAY as u64 * 3) as u32);
+                    "wait"
+                }
+            };
+            *seen.entry(label).or_default() += 1;
+        }
+    }
+    std::println!("random keyless outcomes: {seen:?}");
+    for label in ["proposal", "proposal over budget", "paid", "payment over budget", "no ready proposal", "limits changed"] {
+        assert!(seen.get(label).copied().unwrap_or(0) > 0, "never reached: {label}");
+    }
 }

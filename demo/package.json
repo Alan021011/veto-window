@@ -11,6 +11,7 @@
     "watch": "node watch.mjs",
     "attack": "node attack.mjs",
     "paid-api": "node paid-api.mjs",
+    "keyless": "node keyless.mjs",
     "build-live": "node build-live.mjs"
   },
   "engines": {

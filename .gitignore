@@ -9,3 +9,5 @@ demo/last-run.json
 demo/last-attack.json
 demo/last-paid-api.json
 **/test_snapshots/
+demo/last-keyless.json
+demo/.keyless.json

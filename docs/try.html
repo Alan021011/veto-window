@@ -409,7 +409,7 @@
   </div>
   <details class="audit build">
     <summary>Add it to your own smart account <span>for builders</span></summary>
-    <p>Veto Window is a policy for OpenZeppelin's Stellar smart accounts. Each account's data is kept apart, so on testnet you can use this deployed policy directly: <a href="https://stellar.expert/explorer/testnet/contract/CD377HVJD5VLTPLZHARX54JTCMO7GO4N5FEUF3DVZA3TUEPW3DL3HWYR">CD377HVJD5VLTPLZHARX54JTCMO7GO4N5FEUF3DVZA3TUEPW3DL3HWYR</a>. Pass it when you add the agent's rule:</p>
+    <p>Veto Window is a policy for OpenZeppelin's Stellar smart accounts. Each account's data is kept apart, so on testnet you can use this deployed policy directly: <a href="https://stellar.expert/explorer/testnet/contract/CDBNY44TIATJVEYZ62AOBENVMXVI3DRX3QAJLEKY7PB5Z45G22GABFOY">CDBNY44TIATJVEYZ62AOBENVMXVI3DRX3QAJLEKY7PB5Z45G22GABFOY</a>. Pass it when you add the agent's rule:</p>
     <pre>add_context_rule(
   CallContract(token), "agent", None, [agent_signer],
   { veto_window: {
@@ -432,10 +432,10 @@ const CFG = {
   "explorer": "https://stellar.expert/explorer/testnet",
   "contracts": {
     "token_native_xlm_sac": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
-    "ed25519_verifier": "CA346EJ3LIZ4PBQKLRUWVVZNAKNV2AEBHRTZPUDND6FC3T3J7YURI3P3",
-    "spending_limit_policy": "CAFWDE7K3XH4AVV2FBT5IBGPMBMESFOOSOSEH6DRZWEZN2IJN3FUIBGX",
-    "recipient_guard_policy": "CCLTE3IZU7NGAIXV26BA47TWC2MC2N7WK665JTZ4YJDHHQSUCKSIPDPM",
-    "veto_window_policy": "CD377HVJD5VLTPLZHARX54JTCMO7GO4N5FEUF3DVZA3TUEPW3DL3HWYR"
+    "ed25519_verifier": "CBK6JO2P4HK2HF3VFQGNJN6ZT4O2EVZLFNS5UWHHQKZRRFQ52AU3QCSW",
+    "spending_limit_policy": "CDWVHMYB2ZW756OVCQPWJ7Q4WH64WW3XY353O76TDMXTVVV6S23UVMFT",
+    "recipient_guard_policy": "CBUZCJUE4NPJV3EUOXQPNOJID6UIJZJA43A5NVC6XA77HSPXFUQ4GCAU",
+    "veto_window_policy": "CDBNY44TIATJVEYZ62AOBENVMXVI3DRX3QAJLEKY7PB5Z45G22GABFOY"
   },
   "accountWasm": "8fa54194826359ff5cba9b939ff20ab984cfd6e43b1f6cb0130263bc4b2ab215",
   "params": {
@@ -450,9 +450,16 @@ const CFG = {
   },
   "funding": 400,
   "keyless": {
-    "policy": "CBCZJXEOLRJCODELMWLOVNO22WL2TBH5SNVFZS6TYZXT24TZES7LFVKZ",
     "funding": 200,
     "budget": 100
+  },
+  "legacyContracts": {
+    "token_native_xlm_sac": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
+    "ed25519_verifier": "CA346EJ3LIZ4PBQKLRUWVVZNAKNV2AEBHRTZPUDND6FC3T3J7YURI3P3",
+    "spending_limit_policy": "CAFWDE7K3XH4AVV2FBT5IBGPMBMESFOOSOSEH6DRZWEZN2IJN3FUIBGX",
+    "recipient_guard_policy": "CCLTE3IZU7NGAIXV26BA47TWC2MC2N7WK665JTZ4YJDHHQSUCKSIPDPM",
+    "veto_window_policy": "CD377HVJD5VLTPLZHARX54JTCMO7GO4N5FEUF3DVZA3TUEPW3DL3HWYR",
+    "keyless_policy": "CBCZJXEOLRJCODELMWLOVNO22WL2TBH5SNVFZS6TYZXT24TZES7LFVKZ"
   }
 };
 // The engine behind docs/try.html: what panel.mjs does on a local server, done
@@ -464,8 +471,8 @@ const CFG = {
 // policy contracts are the ones already deployed for the demo: they keep each
 // account's data apart, so visitors can share them.
 //
-// Keyless mode adds a second account whose payment rule has no signers, on the
-// keyless version of the policy (branch zero-keys).
+// Keyless mode uses a second account whose payment rule has no signers, on the
+// same policy contract.
 //
 // The keys stay in this browser's localStorage. They are testnet keys with
 // play money; never reuse this pattern for real funds.
@@ -473,18 +480,21 @@ const CFG = {
 const TRY_STORE = "vw-try-wallet";
 const PASSPHRASE = SDK.Networks.TESTNET;
 const rpcServer = new SDK.rpc.Server(CFG.rpc);
-const C = CFG.contracts; // shared contracts; the smart account is the visitor's
+// The shared contracts this wallet was made with; the smart account is the
+// visitor's. A saved wallet keeps its own set when a newer one is deployed.
+let C = CFG.contracts;
 const { xdr } = SDK;
 
-let W = null; // { account?, rule?, since?, secrets, keyless?: { account, rule, since } }
+let W = null; // { account?, rule?, since?, secrets, contracts, keyless?: { account, rule, since } }
 let K = null; // { owner, agent, guardian, guardian2?, shop, old? } keypairs
 let guardianName = "guardian"; // which of the two guardians signs
 let mode = "normal";
-/** The account on screen: { account, rule, since, policy }. */
+const keylessPolicy = () => C.keyless_policy ?? C.veto_window_policy;
+/** The account on screen: { account, rule, since, policy, keyless }. */
 const here = (m = mode) => (m === "keyless"
-  ? { ...W.keyless, policy: CFG.keyless.policy }
-  : { account: W.account, rule: W.rule, since: W.since, policy: C.veto_window_policy });
-const save = () => localStorage.setItem(TRY_STORE, JSON.stringify({ ...W, secrets: Object.fromEntries(Object.entries(K).map(([n, k]) => [n, k.secret()])) }));
+  ? { ...W.keyless, policy: keylessPolicy(), keyless: true }
+  : { account: W.account, rule: W.rule, since: W.since, policy: C.veto_window_policy, keyless: false });
+const save = () => localStorage.setItem(TRY_STORE, JSON.stringify({ ...W, contracts: C, secrets: Object.fromEntries(Object.entries(K).map(([n, k]) => [n, k.secret()])) }));
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const plain = (v) => JSON.parse(JSON.stringify(v, (_k, x) => (typeof x === "bigint" ? x.toString() : x)));
@@ -601,6 +611,7 @@ async function ensureKeys() {
   await sendAndWait(await build(K.owner, ...names.map((n) =>
     SDK.Operation.createAccount({ destination: K[n].publicKey(), startingBalance: "20" }))));
   W = {};
+  C = CFG.contracts;
 }
 /** Wallets made before the second guardian existed have only one. */
 const guardianNames = () => ["guardian", "guardian2"].filter((n) => K?.[n]);
@@ -661,13 +672,13 @@ async function createKeyless(onStep) {
   await ensureKeys();
   const { account, since } = await deployAccount(CFG.keyless.funding);
   onStep(1);
-  const added = await addAgentRule(account, [], [[CFG.keyless.policy, vetoParams({
+  const added = await addAgentRule(account, [], [[keylessPolicy(), vetoParams({
     agent: K.agent.publicKey(), guardians: guardianKeys(), threshold: 0n,
     delay_ledgers: P.delayLedgers, expiry_ledgers: P.expiryLedgers, tiers: [],
   })]]);
   const rule = added.result.id;
   onStep(2);
-  await invoke(CFG.keyless.policy, "set_limits", [addr(account), u32(rule), struct({
+  await invoke(keylessPolicy(), "set_limits", [addr(account), u32(rule), struct({
     max_per_window: i128(stroops(CFG.keyless.budget)), recipients: vec([addr(K.shop.publicKey())]), window_ledgers: u32(P.periodLedgers),
   })], { as: { account, signer: K.owner, rule: 0 } });
   W.keyless = { account, rule, since };
@@ -679,6 +690,7 @@ function loadWallet() {
     if (!(w?.account || w?.keyless) || !w.secrets) return false;
     K = Object.fromEntries(Object.entries(w.secrets).map(([n, s]) => [n, SDK.Keypair.fromSecret(s)]));
     W = w;
+    C = w.contracts ?? CFG.legacyContracts;
     return true;
   } catch { return false; }
 }
@@ -721,7 +733,7 @@ async function tryState() {
   ]);
   if (m !== mode) throw new Error("the other account is on screen now");
   return plain({ mode: m, ledger: latest, pending, config, balance, shopBalance, frozen, limits, signers: rule.signers.length,
-    feed: feed.items.slice(0, 200), contracts: { ...C, smart_account: at.account }, explorer: CFG.explorer, shop: K.shop.publicKey(), rule: at.rule });
+    feed: feed.items.slice(0, 200), contracts: { ...C, veto_window_policy: at.policy, smart_account: at.account }, explorer: CFG.explorer, shop: K.shop.publicKey(), rule: at.rule });
 }
 
 async function run(label, fn) {
@@ -755,7 +767,7 @@ const propose = (at, to, amount, memo) => invoke(at.policy, "propose",
 
 const tryActions = {
   pay: (at, { amount, to }) => run(`Payment of ${amount} XLM`, () => transfer(at, to === "stranger" ? K.guardian : K.shop, amount,
-    at.policy === CFG.keyless.policy ? unsigned(at) : signedBy(at, K.agent))),
+    at.keyless ? unsigned(at) : signedBy(at, K.agent))),
   propose: (at, { amount, memo }) => run(`Agent proposes ${amount} XLM`, () => propose(at, K.shop, amount, memo)),
   proposeStranger: (at, { amount, memo }) => run(`Agent proposes ${amount} XLM to someone new`, () => propose(at, K.guardian, amount, memo)),
   cancel: (at, { id }) => run(`Guardian vetoes #${id}`, () => invoke(at.policy, "cancel",
@@ -1188,7 +1200,7 @@ const REFUSAL = {
   4114: "The reason is too long: 140 bytes at most.",
   3016: "That key is not on the payment rule, so the smart account refused it.",
   4116: "That recipient isn't on this rule's own allowlist.",
-  4117: "That would go over this rule's own daily budget.",
+  4117: "That would go over this rule's own budget.",
 };
 async function act(path, body, btn, done) {
   btn.disabled = true;
@@ -1235,6 +1247,7 @@ document.addEventListener("click", async (e) => {
   if (b.dataset.act === "pay-stranger") act("/api/pay", { amount, to: "stranger" }, b, `Paid ${amount} XLM to someone new`);
   if (b.dataset.act === "propose") act("/api/propose", { amount, memo: $("memo").value }, b, `Proposed ${amount} XLM. It is on hold now`);
   if (b.dataset.act === "stop" && confirm("Freeze the agent? Every payment on hold is deleted and the agent can't pay until the owner unfreezes it.")) act("/api/stop", {}, b, "Agent frozen");
+  if (b.dataset.act === "drill") act("/api/drill", {}, b, "15 XLM left before the freeze, then the next payment was refused (#4113). The owner can now rotate the key and unfreeze");
   if (b.dataset.act === "unfreeze") act("/api/unfreeze", {}, b, "Agent unfrozen");
   if (b.dataset.approve) act("/api/approve", { id: b.dataset.approve }, b, `Payment ${b.dataset.approve} released`);
   if (b.dataset.exec) act("/api/pay", { amount: Number(BigInt(b.dataset.exec)) / 1e7 }, b, "Payment sent");

@@ -1,0 +1,91 @@
+{
+  "network": "testnet",
+  "wasm_sha256": "d223fc4d4841d1ada058507da52ce4fd5ea2a19d453a023c5d4c22fb44e81b0c",
+  "smart_account": "CA7RD3Q3RSNNM2H3WA75V7PYQJ3HEFNROU5A7PKVK2LW5TU52G22AUPQ",
+  "policy": "CDBNY44TIATJVEYZ62AOBENVMXVI3DRX3QAJLEKY7PB5Z45G22GABFOY",
+  "rule": 1,
+  "add_rule_tx": "23cad5d41726615fc02705c74635f4c9bf5a092ccf094d6649ef03c4e9e02ac7",
+  "set_limits_tx": "8c91a211236c38b707114f401b2cfc75ec5d5a70419c3afa0234fad88c6f5b9f",
+  "steps": [
+    {
+      "smart_account": "CA7RD3Q3RSNNM2H3WA75V7PYQJ3HEFNROU5A7PKVK2LW5TU52G22AUPQ",
+      "policy": "CDBNY44TIATJVEYZ62AOBENVMXVI3DRX3QAJLEKY7PB5Z45G22GABFOY",
+      "rule": 1,
+      "add_rule_tx": "23cad5d41726615fc02705c74635f4c9bf5a092ccf094d6649ef03c4e9e02ac7",
+      "set_limits_tx": "8c91a211236c38b707114f401b2cfc75ec5d5a70419c3afa0234fad88c6f5b9f",
+      "rules": 2,
+      "keyless_rule_signers": 0,
+      "agent_key_on_rules": 0
+    },
+    {
+      "step": "keeper sends 5 XLM with no signature, no proposal",
+      "outcome": "refused",
+      "error_code": 4106
+    },
+    {
+      "step": "agent signs 5 XLM with its own key, on the keyless rule",
+      "outcome": "refused",
+      "error_code": 3016
+    },
+    {
+      "step": "agent signs 5 XLM with its own key, on the admin rule",
+      "outcome": "refused",
+      "error_code": 3002
+    },
+    {
+      "step": "agent proposes 20 XLM",
+      "outcome": "ok",
+      "tx": "25d95f3f7900e4bb591f7e0dd7befb67514a15edb853195e9f0d88ee5389316e"
+    },
+    {
+      "step": "keeper executes it at once",
+      "outcome": "refused",
+      "error_code": 4107
+    },
+    {
+      "step": "agent proposes 90 XLM (injected)",
+      "outcome": "ok",
+      "tx": "59b1cf4cc86d3ce3efc5a4f2a69bb25e7746a32bb125850c77c06a97cda92bb0"
+    },
+    {
+      "step": "guardian vetoes it",
+      "outcome": "ok",
+      "tx": "5539b970e8aa00040a7068e267be145b23d49691b43d57a4ee75cf28c320da10"
+    },
+    {
+      "step": "leaked agent key proposes 20 XLM to a stranger",
+      "outcome": "refused",
+      "error_code": 4116
+    },
+    {
+      "step": "agent proposes 85 XLM (nobody vetoes it)",
+      "outcome": "ok",
+      "tx": "649fb1cf5dbe5b88bcf0d6ceea4eab034d9ad04da33bf4340bb8dbb032bb59d7"
+    },
+    {
+      "step": "keeper tries the vetoed 90 XLM",
+      "outcome": "refused",
+      "error_code": 4106
+    },
+    {
+      "step": "keeper executes the 20 XLM payment",
+      "outcome": "ok",
+      "tx": "c647e9ef8d3b29f4bde4fccf7495c446ce005815c7b54e1ee86c685d8230caa8"
+    },
+    {
+      "step": "keeper executes it again",
+      "outcome": "refused",
+      "error_code": 4106
+    },
+    {
+      "step": "keeper tries the 85 XLM nobody vetoed (20 + 85 > 100 a day)",
+      "outcome": "refused",
+      "error_code": 4117
+    },
+    {
+      "step": "agent proposes another 85 XLM: it no longer fits, so it is refused at once",
+      "outcome": "refused",
+      "error_code": 4117
+    }
+  ]
+}

@@ -7,8 +7,8 @@
 // policy contracts are the ones already deployed for the demo: they keep each
 // account's data apart, so visitors can share them.
 //
-// Keyless mode adds a second account whose payment rule has no signers, on the
-// keyless version of the policy (branch zero-keys).
+// Keyless mode uses a second account whose payment rule has no signers, on the
+// same policy contract.
 //
 // The keys stay in this browser's localStorage. They are testnet keys with
 // play money; never reuse this pattern for real funds.
@@ -16,18 +16,21 @@
 const TRY_STORE = "vw-try-wallet";
 const PASSPHRASE = SDK.Networks.TESTNET;
 const rpcServer = new SDK.rpc.Server(CFG.rpc);
-const C = CFG.contracts; // shared contracts; the smart account is the visitor's
+// The shared contracts this wallet was made with; the smart account is the
+// visitor's. A saved wallet keeps its own set when a newer one is deployed.
+let C = CFG.contracts;
 const { xdr } = SDK;
 
-let W = null; // { account?, rule?, since?, secrets, keyless?: { account, rule, since } }
+let W = null; // { account?, rule?, since?, secrets, contracts, keyless?: { account, rule, since } }
 let K = null; // { owner, agent, guardian, guardian2?, shop, old? } keypairs
 let guardianName = "guardian"; // which of the two guardians signs
 let mode = "normal";
-/** The account on screen: { account, rule, since, policy }. */
+const keylessPolicy = () => C.keyless_policy ?? C.veto_window_policy;
+/** The account on screen: { account, rule, since, policy, keyless }. */
 const here = (m = mode) => (m === "keyless"
-  ? { ...W.keyless, policy: CFG.keyless.policy }
-  : { account: W.account, rule: W.rule, since: W.since, policy: C.veto_window_policy });
-const save = () => localStorage.setItem(TRY_STORE, JSON.stringify({ ...W, secrets: Object.fromEntries(Object.entries(K).map(([n, k]) => [n, k.secret()])) }));
+  ? { ...W.keyless, policy: keylessPolicy(), keyless: true }
+  : { account: W.account, rule: W.rule, since: W.since, policy: C.veto_window_policy, keyless: false });
+const save = () => localStorage.setItem(TRY_STORE, JSON.stringify({ ...W, contracts: C, secrets: Object.fromEntries(Object.entries(K).map(([n, k]) => [n, k.secret()])) }));
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const plain = (v) => JSON.parse(JSON.stringify(v, (_k, x) => (typeof x === "bigint" ? x.toString() : x)));
@@ -144,6 +147,7 @@ async function ensureKeys() {
   await sendAndWait(await build(K.owner, ...names.map((n) =>
     SDK.Operation.createAccount({ destination: K[n].publicKey(), startingBalance: "20" }))));
   W = {};
+  C = CFG.contracts;
 }
 /** Wallets made before the second guardian existed have only one. */
 const guardianNames = () => ["guardian", "guardian2"].filter((n) => K?.[n]);
@@ -204,13 +208,13 @@ async function createKeyless(onStep) {
   await ensureKeys();
   const { account, since } = await deployAccount(CFG.keyless.funding);
   onStep(1);
-  const added = await addAgentRule(account, [], [[CFG.keyless.policy, vetoParams({
+  const added = await addAgentRule(account, [], [[keylessPolicy(), vetoParams({
     agent: K.agent.publicKey(), guardians: guardianKeys(), threshold: 0n,
     delay_ledgers: P.delayLedgers, expiry_ledgers: P.expiryLedgers, tiers: [],
   })]]);
   const rule = added.result.id;
   onStep(2);
-  await invoke(CFG.keyless.policy, "set_limits", [addr(account), u32(rule), struct({
+  await invoke(keylessPolicy(), "set_limits", [addr(account), u32(rule), struct({
     max_per_window: i128(stroops(CFG.keyless.budget)), recipients: vec([addr(K.shop.publicKey())]), window_ledgers: u32(P.periodLedgers),
   })], { as: { account, signer: K.owner, rule: 0 } });
   W.keyless = { account, rule, since };
@@ -222,6 +226,7 @@ function loadWallet() {
     if (!(w?.account || w?.keyless) || !w.secrets) return false;
     K = Object.fromEntries(Object.entries(w.secrets).map(([n, s]) => [n, SDK.Keypair.fromSecret(s)]));
     W = w;
+    C = w.contracts ?? CFG.legacyContracts;
     return true;
   } catch { return false; }
 }
@@ -264,7 +269,7 @@ async function tryState() {
   ]);
   if (m !== mode) throw new Error("the other account is on screen now");
   return plain({ mode: m, ledger: latest, pending, config, balance, shopBalance, frozen, limits, signers: rule.signers.length,
-    feed: feed.items.slice(0, 200), contracts: { ...C, smart_account: at.account }, explorer: CFG.explorer, shop: K.shop.publicKey(), rule: at.rule });
+    feed: feed.items.slice(0, 200), contracts: { ...C, veto_window_policy: at.policy, smart_account: at.account }, explorer: CFG.explorer, shop: K.shop.publicKey(), rule: at.rule });
 }
 
 async function run(label, fn) {
@@ -298,7 +303,7 @@ const propose = (at, to, amount, memo) => invoke(at.policy, "propose",
 
 const tryActions = {
   pay: (at, { amount, to }) => run(`Payment of ${amount} XLM`, () => transfer(at, to === "stranger" ? K.guardian : K.shop, amount,
-    at.policy === CFG.keyless.policy ? unsigned(at) : signedBy(at, K.agent))),
+    at.keyless ? unsigned(at) : signedBy(at, K.agent))),
   propose: (at, { amount, memo }) => run(`Agent proposes ${amount} XLM`, () => propose(at, K.shop, amount, memo)),
   proposeStranger: (at, { amount, memo }) => run(`Agent proposes ${amount} XLM to someone new`, () => propose(at, K.guardian, amount, memo)),
   cancel: (at, { id }) => run(`Guardian vetoes #${id}`, () => invoke(at.policy, "cancel",

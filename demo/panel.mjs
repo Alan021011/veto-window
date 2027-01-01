@@ -39,6 +39,9 @@ const ERRORS = {
   4112: "Not one of the guardians (Veto Window)",
   4113: "Frozen by a guardian's emergency stop (Veto Window)",
   4114: "Reason too long: 140 bytes at most (Veto Window)",
+  4115: "Keyless rule without its own limits (Veto Window)",
+  4116: "Recipient not on the rule's own allowlist (Veto Window)",
+  4117: "Over the rule's own budget (Veto Window)",
 };
 
 // ---------- event watcher ----------
@@ -131,6 +134,21 @@ const actions = {
     run("Guardian emergency stop", () =>
       invoke(guardian, C.veto_window_policy, "emergency_stop",
         [addr(C.smart_account), u32(RULE), addr(guardian.publicKey())], { signers: [guardian] })),
+  // Leaked-key drill: real testnet transactions. The "thief" uses the agent's
+  // key to drain the allowed shop in small payments; after the third, the
+  // guardian freezes the rule (what `npm run watch` does by itself); one more
+  // payment shows the key is now useless. `npm run attack` also rotates it.
+  drill: async () => {
+    for (let i = 1; i <= 3; i++) {
+      const paid = await actions.pay({ amount: 5 });
+      if (!paid.ok) return { ...paid, label: `Drill, small payment ${i}` };
+    }
+    const stopped = await actions.stop();
+    if (!stopped.ok) return stopped;
+    const after = await actions.pay({ amount: 5 });
+    if (after.code !== 4113) return { ok: false, label: "Drill", error: "expected the payment after the freeze to be refused with #4113" };
+    return { ...stopped, label: "Leaked-key drill" };
+  },
   unfreeze: () =>
     run("Owner unfreezes", () =>
       invoke(owner, C.veto_window_policy, "unfreeze", [addr(C.smart_account), u32(RULE)],
@@ -175,7 +193,7 @@ createServer(async (req, res) => {
     if (req.method === "GET" && req.url === "/") return send(res, 200, html(), "text/html");
     if (req.method === "GET" && req.url === "/api/state") return send(res, 200, JSON.stringify(await snapshot()));
     if (req.method === "GET" && req.url === "/api/history.csv") return send(res, 200, historyCsv(), "text/csv");
-    const m = /^\/api\/(pay|propose|cancel|approve|stop|unfreeze)$/.exec(req.url);
+    const m = /^\/api\/(pay|propose|cancel|approve|stop|unfreeze|drill)$/.exec(req.url);
     if (req.method === "POST" && m) {
       if (!allowed(req)) return send(res, 403, JSON.stringify({ ok: false, error: "forbidden: reload the panel" }));
       const body = JSON.parse((await readBody(req)) || "{}");

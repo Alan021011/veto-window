@@ -31,6 +31,13 @@ pub const MAX_MEMO_LEN: u32 = 140;
 pub const MAX_GUARDIANS: u32 = 5;
 /// Extra delay tiers per account and rule.
 pub const MAX_TIERS: u32 = 5;
+/// Recipients in a rule's own allowlist.
+pub const MAX_RECIPIENTS: u32 = 20;
+/// Longest rolling window of a rule's own budget (~30 days). Shorter than
+/// `CONFIG_EXTEND_AMOUNT`, so the spending history outlives it.
+pub const MAX_WINDOW_LEDGERS: u32 = 30 * DAY_IN_LEDGERS;
+/// Payments remembered inside one window; further ones are refused.
+pub const MAX_SPENDS: u32 = 100;
 
 // ################## TYPES ##################
 
@@ -102,6 +109,27 @@ impl Config {
     }
 }
 
+/// The rule's own budget and allowlist, set by the owner. OpenZeppelin's
+/// `spending_limit` and `recipient_guard` need an authenticated signer, so a
+/// keyless rule cannot carry them; it must have these instead.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Limits {
+    /// Most that can leave within any `window_ledgers` ledgers.
+    pub max_per_window: i128,
+    pub window_ledgers: u32,
+    /// The only addresses that can be paid. 1 to 20, distinct.
+    pub recipients: Vec<Address>,
+}
+
+/// One executed payment, remembered while it is inside the window.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Spend {
+    pub ledger: u32,
+    pub amount: i128,
+}
+
 /// A proposed large payment.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -125,6 +153,8 @@ pub enum VetoWindowStorageKey {
     Pending(Address, u32, u64),
     /// Set by a guardian's emergency stop; cleared only by the account.
     Frozen(Address, u32),
+    Limits(Address, u32),
+    Spends(Address, u32),
 }
 
 // ################## ERRORS ##################
@@ -156,6 +186,12 @@ pub enum VetoWindowError {
     Frozen = 4113,
     /// The proposal's reason is longer than `MAX_MEMO_LEN` bytes.
     MemoTooLong = 4114,
+    /// A keyless rule (no signers) without its own `Limits`.
+    LimitsRequired = 4115,
+    /// The recipient is not in the rule's own allowlist.
+    RecipientNotAllowed = 4116,
+    /// The payment would exceed the rule's own budget for the window.
+    LimitExceeded = 4117,
 }
 
 // ################## EVENTS ##################
@@ -262,6 +298,16 @@ pub struct VetoWindowParamsUpdated {
 
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
+pub struct LimitsSet {
+    #[topic]
+    pub smart_account: Address,
+    #[topic]
+    pub context_rule_id: u32,
+    pub limits: Limits,
+}
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct VetoWindowUninstalled {
     #[topic]
     pub smart_account: Address,
@@ -326,6 +372,10 @@ pub fn emit_installed(e: &Env, a: &Address, rule: u32, c: &Config) {
 pub fn emit_params_updated(e: &Env, a: &Address, rule: u32, c: &Config) {
     VetoWindowParamsUpdated { smart_account: a.clone(), context_rule_id: rule, config: c.clone() }
         .publish(e);
+}
+
+pub fn emit_limits_set(e: &Env, a: &Address, rule: u32, l: &Limits) {
+    LimitsSet { smart_account: a.clone(), context_rule_id: rule, limits: l.clone() }.publish(e);
 }
 
 pub fn emit_uninstalled(e: &Env, a: &Address, rule: u32) {
@@ -521,10 +571,13 @@ pub fn clear_open(e: &Env, a: &Address, rule: u32) -> u32 {
     open.len()
 }
 
-/// Deletes config, open proposals and the frozen flag; keeps the id counter.
+/// Deletes config, limits, open proposals and the frozen flag; keeps the id
+/// counter.
 pub fn remove_all(e: &Env, a: &Address, rule: u32) {
     clear_open(e, a, rule);
     set_frozen(e, a, rule, false);
+    e.storage().persistent().remove(&VetoWindowStorageKey::Limits(a.clone(), rule));
+    e.storage().persistent().remove(&VetoWindowStorageKey::Spends(a.clone(), rule));
     e.storage().persistent().remove(&VetoWindowStorageKey::Config(a.clone(), rule));
 }
 
@@ -545,4 +598,74 @@ pub fn set_frozen(e: &Env, a: &Address, rule: u32, frozen: bool) {
     } else {
         e.storage().persistent().remove(&key);
     }
+}
+
+pub fn get_limits(e: &Env, a: &Address, rule: u32) -> Option<Limits> {
+    let key = VetoWindowStorageKey::Limits(a.clone(), rule);
+    let limits = e.storage().persistent().get(&key);
+    if limits.is_some() {
+        bump(e, &key);
+    }
+    limits
+}
+
+/// Replaces the limits. What was already spent still counts.
+pub fn set_limits(e: &Env, a: &Address, rule: u32, limits: &Limits) {
+    let key = VetoWindowStorageKey::Limits(a.clone(), rule);
+    e.storage().persistent().set(&key, limits);
+    bump(e, &key);
+}
+
+fn get_spends(e: &Env, a: &Address, rule: u32) -> Vec<Spend> {
+    e.storage().persistent().get(&VetoWindowStorageKey::Spends(a.clone(), rule)).unwrap_or_else(|| Vec::new(e))
+}
+
+/// Refuses a payment of `amount` to `to` that would not fit the limits at
+/// ledger `at`, given what was already `spent`.
+fn check_limits(e: &Env, limits: &Limits, spent: &Vec<Spend>, to: &MuxedAddress, amount: i128, at: u32) {
+    if !limits.recipients.contains(to.address()) {
+        panic_with_error!(e, VetoWindowError::RecipientNotAllowed)
+    }
+    let mut left = limits.max_per_window.saturating_sub(amount);
+    let mut in_window = 0;
+    for s in spent.iter() {
+        if at - s.ledger < limits.window_ledgers {
+            in_window += 1;
+            left = left.saturating_sub(s.amount);
+        }
+    }
+    if left < 0 || in_window >= MAX_SPENDS {
+        panic_with_error!(e, VetoWindowError::LimitExceeded)
+    }
+}
+
+/// Refuses a proposal that could not be paid even on its last usable ledger:
+/// the budget already spent by then is counted. Other open proposals are not
+/// (they reserve nothing), so a proposal let in here can still be refused
+/// when it is paid.
+pub fn check_proposal_limits(e: &Env, a: &Address, rule: u32, limits: &Limits, p: &Pending) {
+    check_limits(e, limits, &get_spends(e, a, rule), &p.to, p.amount, p.expiry_ledger);
+}
+
+/// Checks a payment against the limits and adds it to the rolling window.
+pub fn charge_limits(e: &Env, a: &Address, rule: u32, limits: &Limits, to: &MuxedAddress, amount: i128) {
+    let now = e.ledger().sequence();
+    let old = get_spends(e, a, rule);
+    check_limits(e, limits, &old, to, amount, now);
+    // Kept for the longest window, so widening the window later still counts
+    // what was spent before.
+    let mut kept: Vec<Spend> = Vec::new(e);
+    for s in old.iter() {
+        if now - s.ledger < MAX_WINDOW_LEDGERS {
+            kept.push_back(s);
+        }
+    }
+    // Older payments outside the current window make room first.
+    while kept.len() >= MAX_SPENDS {
+        kept.pop_front();
+    }
+    kept.push_back(Spend { ledger: now, amount });
+    let key = VetoWindowStorageKey::Spends(a.clone(), rule);
+    e.storage().persistent().set(&key, &kept);
+    bump(e, &key);
 }

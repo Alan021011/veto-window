@@ -115,8 +115,16 @@ const TRY = {
   accountWasm: "8fa54194826359ff5cba9b939ff20ab984cfd6e43b1f6cb0130263bc4b2ab215",
   params: dep.params,
   funding: 400,
-  // The policy version with keyless mode (branch zero-keys), and a smaller account.
-  keyless: { policy: "CBCZJXEOLRJCODELMWLOVNO22WL2TBH5SNVFZS6TYZXT24TZES7LFVKZ", funding: 200, budget: 100 },
+  keyless: { funding: 200, budget: 100 }, // a smaller account
+  // Wallets saved in a browser before v0.5 stay on the contracts they were made with.
+  legacyContracts: {
+    token_native_xlm_sac: "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
+    ed25519_verifier: "CA346EJ3LIZ4PBQKLRUWVVZNAKNV2AEBHRTZPUDND6FC3T3J7YURI3P3",
+    spending_limit_policy: "CAFWDE7K3XH4AVV2FBT5IBGPMBMESFOOSOSEH6DRZWEZN2IJN3FUIBGX",
+    recipient_guard_policy: "CCLTE3IZU7NGAIXV26BA47TWC2MC2N7WK665JTZ4YJDHHQSUCKSIPDPM",
+    veto_window_policy: "CD377HVJD5VLTPLZHARX54JTCMO7GO4N5FEUF3DVZA3TUEPW3DL3HWYR",
+    keyless_policy: "CBCZJXEOLRJCODELMWLOVNO22WL2TBH5SNVFZS6TYZXT24TZES7LFVKZ",
+  },
 };
 swap("<title>Veto Window · guardian console</title>", "<title>Try it · Veto Window</title>");
 swap("</style>", `  .start, .mine { background: var(--paper); border: 1px solid var(--rule); border-radius: 16px; padding: 26px 28px; margin: 0 0 20px; }
@@ -281,6 +289,11 @@ swap('<ul class="rules" id="rules"></ul>', `<ul class="rules" id="rules"></ul>
             <button class="btn quiet" data-try="oldkey">Pay with the old key</button>
           </div>
         </div>`);
+// The console's own drill button needs the local server; Try has its own, above.
+swap(`        <h2 style="margin-top:22px">Leaked key drill</h2>
+        <p>A thief uses the agent's key to send 5 XLM to the shop, three times. The guardian then freezes the agent, and the next payment is refused. Real testnet payments, about a minute.</p>
+        <button class="btn" data-act="drill">Simulate a leaked key</button>
+`, "");
 swap('<p class="role-note" id="rolenote"></p>', `<p class="role-note" id="rolenote"></p>
   <div class="signas" id="signas" role="group" aria-label="Sign as" hidden></div>`);
 swap("  renderHistory();\n}\n", "  renderHistory();\n  afterRefresh();\n}\n");
@@ -288,8 +301,6 @@ swap("  $(\"rolenote\").textContent = ROLE_NOTE[r];", "  $(\"rolenote\").textCon
 swap('"Above the limit and no matching payment was released. Propose it first."', '"No matching payment was announced and released, so it cannot go out. Propose it first."');
 swap('  4114: "The reason is too long: 140 bytes at most.",\n', `  4114: "The reason is too long: 140 bytes at most.",
   3016: "That key is not on the payment rule, so the smart account refused it.",
-  4116: "That recipient isn't on this rule's own allowlist.",
-  4117: "That would go over this rule's own daily budget.",
 `);
 swap('    case "veto_window_params_updated":', `    case "limits_set": return ["", "The owner set this rule's daily budget and allowlist."];
     case "veto_window_params_updated":`);

@@ -202,10 +202,10 @@
   <section id="keyless">
     <div class="keyless">
       <div>
-        <span class="badge">Experimental · branch zero-keys</span>
+        <span class="badge">Experimental</span>
         <h2>Keyless mode: no key can move money on that rule.</h2>
         <p>On a rule with no signers at all, nobody's signature can move funds, not the agent's and not anyone's. The smart account authorizes a payment only when its proposal has matured and nobody vetoed it. Once matured, anyone can submit it, because it can only go to the proposed recipient, for the proposed amount, once.</p>
-        <p>On testnet: <a href="https://stellar.expert/explorer/testnet/tx/bd4823262e768b76fc2e1d1f5e896664e20bdd7f5f9fb895cc13d4ed7a36d863">20 XLM paid with no signature from the account</a>, <a href="https://stellar.expert/explorer/testnet/tx/e173e4a9ead0362dd574f778a21c56160143760c8f0fccff6f00e349ad35b5cf">an injected 90 XLM vetoed</a>, and an 85 XLM payment nobody vetoed refused by the daily budget. Run it with <code>npm run keyless</code>; see the <a href="https://github.com/Alan021011/veto-window/tree/zero-keys">zero-keys branch</a>, which has 62 unit tests of its own.</p>
+        <p>On testnet: <a href="https://stellar.expert/explorer/testnet/tx/c647e9ef8d3b29f4bde4fccf7495c446ce005815c7b54e1ee86c685d8230caa8">20 XLM paid with no signature from the account</a>, <a href="https://stellar.expert/explorer/testnet/tx/5539b970e8aa00040a7068e267be145b23d49691b43d57a4ee75cf28c320da10">an injected 90 XLM vetoed</a>, and an 85 XLM payment nobody vetoed refused by the daily budget. Run it with <code>npm run keyless</code>. It is the same policy contract as the normal mode.</p>
         <p><a class="btn light" href="try.html#keyless">Try keyless mode yourself</a></p>
       </div>
       <ul>
@@ -251,16 +251,16 @@
     <p class="kicker">On-chain proof, Stellar testnet</p>
     <h2>Every step ran on testnet. Open any of them.</h2>
     <ul class="proof">
-      <li><a href="https://stellar.expert/explorer/testnet/tx/e3bdd5cdfab5522ac7dea0b8a480fc52b113df20228215b7ee3162eaec798e0b"><span class="h">e3bdd5cd…</span>Agent pays 5 XLM at once</a></li>
-      <li><a href="https://stellar.expert/explorer/testnet/tx/5145728976f2f44583cb52ae6c0f6de6e96a27ca8af8766adb6d208477266919"><span class="h">51457289…</span>Guardian vetoes a 50 XLM proposal</a></li>
-      <li><a href="https://stellar.expert/explorer/testnet/tx/c4cce09044fce5f6d128d8d36a5dec9f42773e9ac9a46c1aec5bfa80a6a55b3e"><span class="h">c4cce090…</span>50 XLM paid after its wait</a></li>
-      <li><a href="https://stellar.expert/explorer/testnet/tx/073a4a573e4741591bb3a9832ac6d7013bec2eba6d5aabbc44574bd1225a20e0"><span class="h">073a4a57…</span>Prompt-injected 90 XLM invoice vetoed</a></li>
-      <li><a href="https://stellar.expert/explorer/testnet/tx/f2ee62ba9fa458d36c13cab4cbbf2ddbce679bc2c7ccad4d0852565957039db1"><span class="h">f2ee62ba…</span>Leaked key: watcher freezes the agent</a></li>
-      <li><a href="https://stellar.expert/explorer/testnet/tx/fcbb5fc8f2380d10af186bc9bae3d21ddb29ed6ced27637b5021cac303e86bab"><span class="h">fcbb5fc8…</span>Owner removes the leaked key</a></li>
-      <li><a href="https://stellar.expert/explorer/testnet/tx/3296fbc50bc34ea1d1b0f7e59642b1386afb04ea60be7c9b099fab1e0e58e455"><span class="h">3296fbc5…</span>Agent pays a 402 API after the window</a></li>
-      <li><a href="https://stellar.expert/explorer/testnet/tx/435f94a83d94cbd1bbfa36e09917f0047c7834ad27bf9315f1d362c93b5d245d"><span class="h">435f94a8…</span>Overpriced API call vetoed</a></li>
+      <li><a href="https://stellar.expert/explorer/testnet/tx/eaef88debaa6ff53e17645cf147db4547a5978595e7bc4829a622612abe11533"><span class="h">eaef88de…</span>Agent pays 5 XLM at once</a></li>
+      <li><a href="https://stellar.expert/explorer/testnet/tx/de8d52bf9ad9ec443b1e962e39e04dbdc268abb434a2e48bb6501c3b60fb090f"><span class="h">de8d52bf…</span>Guardian vetoes a 50 XLM proposal</a></li>
+      <li><a href="https://stellar.expert/explorer/testnet/tx/cae67cf6b250aca355056a4cf31e63a0f9b010a17111374703c280acdf666a18"><span class="h">cae67cf6…</span>50 XLM paid after its wait</a></li>
+      <li><a href="https://stellar.expert/explorer/testnet/tx/3c0e169fec093d576cb2e602469dc960f25b82cb54da6660acfa2189fa287cca"><span class="h">3c0e169f…</span>Prompt-injected 90 XLM invoice vetoed</a></li>
+      <li><a href="https://stellar.expert/explorer/testnet/tx/1bdf427bfe2978ddb95a436b4c8eed4615f8178d9105295c3729cc56c9226158"><span class="h">1bdf427b…</span>Leaked key: watcher freezes the agent</a></li>
+      <li><a href="https://stellar.expert/explorer/testnet/tx/c6d634be7ec9f95128da5b3f9e8c328107773b83a8a53e4e4939db9dc8797873"><span class="h">c6d634be…</span>Owner removes the leaked key</a></li>
+      <li><a href="https://stellar.expert/explorer/testnet/tx/fef3a81502bb0789e532575e5c7d1780b9c690cab1f408fbbd1f9f482f624fe3"><span class="h">fef3a815…</span>Agent pays a 402 API after the window</a></li>
+      <li><a href="https://stellar.expert/explorer/testnet/tx/3a15acfdc7b672d737d3670e6b6462f21649e9e25d25484f1f977e9d123cbc8c"><span class="h">3a15acfd…</span>Overpriced API call vetoed</a></li>
     </ul>
-    <p class="prose" style="margin-top:20px">48 unit tests named after the threats they cover, plus a model-based random test (40 seeds × 150 operations). Refused payments have no hash: they fail inside the smart account's <code>__check_auth</code>.</p>
+    <p class="prose" style="margin-top:20px">66 unit tests, including two that run thousands of random operations against a simple model of the rules. Refused payments have no hash: they fail inside the smart account's <code>__check_auth</code>.</p>
   </section>
 
   <section id="build">
@@ -269,7 +269,7 @@
     <div class="cols2">
       <div class="prose">
         <p><b>Try it first.</b> <a href="try.html">Create a test wallet</a> and play the agent, the guardian and the owner: pay, propose, veto, simulate a leaked key and replace it, pay for an API, and switch to keyless mode. Accepted actions are real testnet transactions on smart accounts that are yours.</p>
-        <p><b>Then add it to your account.</b> Any OpenZeppelin smart account on Stellar can carry Veto Window next to the policies it already has. On testnet you can point at the <a href="https://stellar.expert/explorer/testnet/contract/CD377HVJD5VLTPLZHARX54JTCMO7GO4N5FEUF3DVZA3TUEPW3DL3HWYR">policy we deployed</a>.</p>
+        <p><b>Then add it to your account.</b> Any OpenZeppelin smart account on Stellar can carry Veto Window next to the policies it already has. On testnet you can point at the <a href="https://stellar.expert/explorer/testnet/contract/CDBNY44TIATJVEYZ62AOBENVMXVI3DRX3QAJLEKY7PB5Z45G22GABFOY">policy we deployed</a>.</p>
         <p>The <a href="https://github.com/Alan021011/veto-window">repo</a> has the contract, its tests, the threat model, and scripts that deploy everything from scratch. The automatic watcher and its phone alerts run from there, on your machine.</p>
       </div>
       <pre>add_context_rule(
