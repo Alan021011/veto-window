@@ -10,7 +10,8 @@
     "agent": "node agent.mjs",
     "watch": "node watch.mjs",
     "attack": "node attack.mjs",
-    "paid-api": "node paid-api.mjs"
+    "paid-api": "node paid-api.mjs",
+    "build-live": "node build-live.mjs"
   },
   "engines": {
     "node": ">=20"

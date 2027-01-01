@@ -4,6 +4,8 @@
 
 ### Your agent pays. You hold the veto.
 
+**[Website](https://alan021011.github.io/veto-window/)** | **[Live view of the demo account](https://alan021011.github.io/veto-window/live.html)** (read-only, no keys, straight from the public testnet RPC)
+
 **A time-delay + guardian-veto policy for OpenZeppelin Stellar smart accounts.**
 Small agent payments go through at once. Large ones must be announced first, with a reason, and wait in public while a guardian can cancel them. If the agent key leaks, any guardian can freeze the agent in one call.
 
