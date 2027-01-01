@@ -1,0 +1,81 @@
+# Veto Window: design and threat model (draft v0.1)
+
+## What it is
+
+A reusable **policy contract** for OpenZeppelin Stellar smart accounts (`stellar-accounts`).
+It adds the one guard the library does not have: **large agent payments wait in public, and a guardian can cancel them during the wait.**
+
+OpenZeppelin already ships a spending limit, a recipient allowlist (`recipient_guard`), thresholds and social recovery.
+Veto Window is meant to sit **next to them on the agent's context rule**, not to replace them.
+
+## How it works
+
+The agent's context rule is scoped to one token contract (for example testnet USDC), and the policy is installed on it with these parameters:
+
+- `agent`: the address that may propose;
+- `guardian`: the address that may veto;
+- `threshold`: payments up to this amount pass at once (still counted by the spending limit, if installed);
+- `delay_ledgers`: how long a larger payment waits (about 5 s per ledger);
+- `expiry_ledgers`: how long a matured payment stays usable before it lapses.
+
+| Step | Who | Call | Effect |
+|---|---|---|---|
+| Small payment | agent | `token.transfer(account, to, amount ≤ threshold)` | `enforce` lets it through |
+| Large payment, 1 | agent | `policy.propose(account, rule_id, to, amount)` | stores a pending payment with `unlock = now + delay`; emits an event the guardian watches |
+| Veto | guardian | `policy.cancel(account, rule_id, id)` | pending payment deleted; it can never execute |
+| Large payment, 2 | agent | `token.transfer(account, to, amount)` after `unlock` | `enforce` finds a matured, uncancelled entry with the same `to` and `amount`, **consumes it**, lets it through |
+| No matching entry, too early or expired | anyone | `token.transfer(...)` | `enforce` panics: refused |
+
+The rule is simple: **the guardian can only remove a payment, never add or speed one up.** The agent can only propose: it can't cancel, shorten the wait or change parameters.
+
+## Assets
+
+1. The smart account's token balance.
+2. The policy's parameters (threshold, delay, guardian).
+3. The pending payments queue.
+
+## Actors and trust
+
+| Actor | Trusted for | Not trusted for |
+|---|---|---|
+| Owner (admin rule, e.g. passkey) | everything; can uninstall the policy | — |
+| Agent (key on the agent rule) | proposing payments | anything else; assume it can be prompt-injected or its key stolen |
+| Guardian | vetoing in time | moving funds (it has no rule on the account) |
+| Anyone else | nothing | — |
+
+## Threats
+
+| # | Threat | Mitigation | Test |
+|---|---|---|---|
+| T1 | A tricked agent sends a large amount at once | `enforce` refuses any transfer above `threshold` without a matured entry | yes |
+| T2 | The agent proposes and executes before the guardian can react | execution only at or after `unlock`; `delay_ledgers` has a minimum at install | yes |
+| T3 | The agent cancels the guardian's veto, or re-uses a cancelled id | `cancel` deletes the entry; ids are never reused (monotonic counter) | yes |
+| T4 | One matured approval used twice | `enforce` consumes the entry on first use | yes |
+| T5 | Approval for amount X used for a different recipient or a larger amount | the match is exact on `to` and `amount` | yes |
+| T6 | The agent changes the threshold, delay or guardian | parameter setters require the smart account's auth (admin rule), never the agent | yes |
+| T7 | The guardian (or a stolen guardian key) steals funds | the guardian has no rule on the account and the policy has no transfer path | by design |
+| T8 | The guardian key is lost | the owner can still uninstall or reinstall the policy with a new guardian | documented |
+| T9 | Splitting a large payment into many small ones | out of scope for this policy: install OpenZeppelin's `spending_limit` on the same rule (shown in the demo) | demo |
+| T10 | The agent's key is also on a `Default` rule without this policy | known OpenZeppelin pitfall: documented, and the demo script refuses that setup | documented |
+| T11 | Calls other than `transfer` (`approve`, `transfer_from`, other functions) | `enforce` admits only `transfer(from = account, to, amount > 0)`; everything else panics | yes |
+| T12 | Spam of proposals fills storage | at most N open proposals per account and rule | yes |
+| T13 | An old matured approval used much later, when circumstances changed | it lapses after `expiry_ledgers` | yes |
+| T14 | One account's proposals used by another account sharing the policy | storage keys include the account and the rule id | yes |
+| T15 | The pending entry's storage expires (Soroban TTL) and something odd happens | entries live in persistent storage with a TTL bump past their expiry; a missing entry always means refused | yes |
+
+## Out of scope (stated in the README)
+
+- Not audited; testnet only.
+- The guardian must actually watch the events. In this version the demo watches from a script.
+- No AI or TEE judging.
+- No keyless account through NEAR Chain Signatures (planned future work).
+
+## Deliverable for the hackathon
+
+- The policy contract in Rust with unit tests for T1 to T15.
+- Deployed on Stellar testnet with a smart account, the agent rule (`spending_limit` + `recipient_guard` + `veto_window`) and a demo script:
+  1. a small payment passes;
+  2. a large one is refused;
+  3. propose, guardian veto, refused;
+  4. propose, wait, executed.
+- A README with contract ids, transaction hashes and how to run it.

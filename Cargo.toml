@@ -1,0 +1,19 @@
+[workspace]
+resolver = "2"
+members = ["contracts/*"]
+
+[workspace.dependencies]
+soroban-sdk = "30.0.0"
+# OpenZeppelin Stellar contracts. v0.9.0-rc.2 is the first tag with `recipient_guard`.
+stellar-accounts = { git = "https://github.com/OpenZeppelin/stellar-contracts", tag = "v0.9.0-rc.2" }
+stellar-contract-utils = { git = "https://github.com/OpenZeppelin/stellar-contracts", tag = "v0.9.0-rc.2" }
+
+[profile.release]
+opt-level = "z"
+overflow-checks = true
+debug = 0
+strip = "symbols"
+debug-assertions = false
+panic = "abort"
+codegen-units = 1
+lto = true

@@ -1,0 +1,564 @@
+//! Unit tests, one or more per threat in `docs/THREAT_MODEL.md` (T1..T15).
+//! T9 (splitting) and T10 (agent key on a `Default` rule) are covered by the
+//! testnet demo and the README, not by this policy.
+extern crate std;
+
+use soroban_sdk::{
+    auth::{Context, ContractContext},
+    contract,
+    testutils::{
+        storage::Persistent as _, Address as _, Ledger, MockAuth, MockAuthInvoke,
+        MuxedAddress as _,
+    },
+    vec,
+    xdr::{ScErrorCode, ScErrorType},
+    Address, Bytes, Env, Error, IntoVal, MuxedAddress, String, Symbol, Val, Vec,
+};
+use stellar_accounts::smart_account::{ContextRule, ContextRuleType, Signer};
+
+use crate::{
+    storage::{VetoWindowStorageKey, MAX_OPEN_PROPOSALS, MIN_DELAY_LEDGERS},
+    VetoWindow, VetoWindowAccountParams, VetoWindowClient, VetoWindowError,
+};
+
+#[contract]
+struct MockToken;
+
+const RULE_ID: u32 = 1;
+const THRESHOLD: i128 = 100;
+const DELAY: u32 = 20;
+const EXPIRY: u32 = 50;
+const BIG: i128 = 1_000;
+
+struct F {
+    e: Env,
+    policy: Address,
+    c: VetoWindowClient<'static>,
+    account: Address,
+    token: Address,
+    rule: ContextRule,
+    agent: Address,
+    guardian: Address,
+    shop: Address,
+    mallory: Address,
+}
+
+fn err(code: VetoWindowError) -> Error {
+    Error::from_contract_error(code as u32)
+}
+
+/// What a `try_*` call returns when a missing authorization fails it.
+fn auth_error() -> Error {
+    Error::from_type_and_code(ScErrorType::Context, ScErrorCode::InvalidAction)
+}
+
+fn rule_for(e: &Env, token: &Address, policy: &Address) -> ContextRule {
+    ContextRule {
+        id: RULE_ID,
+        context_type: ContextRuleType::CallContract(token.clone()),
+        name: String::from_str(e, "agent"),
+        signers: vec![e, Signer::External(Address::generate(e), Bytes::from_array(e, &[7; 32]))],
+        signer_ids: vec![e, 0],
+        policies: vec![e, policy.clone()],
+        policy_ids: vec![e, 0],
+        valid_until: None,
+    }
+}
+
+impl F {
+    fn new() -> Self {
+        let e = Env::default();
+        e.mock_all_auths();
+        e.ledger().with_mut(|l| l.sequence_number = 1_000);
+        let policy = e.register(VetoWindow, ());
+        let c = VetoWindowClient::new(&e, &policy);
+        let token = e.register(MockToken, ());
+        let rule = rule_for(&e, &token, &policy);
+        F {
+            account: Address::generate(&e),
+            agent: Address::generate(&e),
+            guardian: Address::generate(&e),
+            shop: Address::generate(&e),
+            mallory: Address::generate(&e),
+            e,
+            policy,
+            c,
+            token,
+            rule,
+        }
+    }
+
+    fn params(&self) -> VetoWindowAccountParams {
+        VetoWindowAccountParams {
+            agent: self.agent.clone(),
+            guardian: self.guardian.clone(),
+            threshold: THRESHOLD,
+            delay_ledgers: DELAY,
+            expiry_ledgers: EXPIRY,
+        }
+    }
+
+    fn installed() -> Self {
+        let f = Self::new();
+        f.c.install(&f.params(), &f.rule, &f.account);
+        f
+    }
+
+    fn call(&self, fn_name: &str, args: Vec<Val>) -> Context {
+        Context::Contract(ContractContext {
+            contract: self.token.clone(),
+            fn_name: Symbol::new(&self.e, fn_name),
+            args,
+        })
+    }
+
+    fn transfer(&self, to: &Address, amount: i128) -> Context {
+        let to = MuxedAddress::from(to);
+        self.call("transfer", (self.account.clone(), to, amount).into_val(&self.e))
+    }
+
+    /// Runs `enforce` for `transfer(account, to, amount)` on the agent rule.
+    fn pay(&self, to: &Address, amount: i128) -> Result<(), Error> {
+        let ctx = self.transfer(to, amount);
+        match self.c.try_enforce(&ctx, &self.rule.signers, &self.rule, &self.account) {
+            Ok(_) => Ok(()),
+            Err(Ok(e)) => Err(e),
+            Err(Err(e)) => panic!("invoke error {e:?}"),
+        }
+    }
+
+    fn propose(&self, to: &Address, amount: i128) -> u64 {
+        self.c.propose(&self.account, &RULE_ID, &MuxedAddress::from(to), &amount)
+    }
+
+    fn advance(&self, ledgers: u32) {
+        self.e.ledger().with_mut(|l| l.sequence_number += ledgers);
+    }
+
+    fn now(&self) -> u32 {
+        self.e.ledger().sequence()
+    }
+
+    /// Only `signer` authorizes exactly `fn_name(args)` on the policy.
+    fn only_auth(&self, signer: &Address, fn_name: &str, args: Vec<Val>) {
+        self.e.mock_auths(&[MockAuth {
+            address: signer,
+            invoke: &MockAuthInvoke { contract: &self.policy, fn_name, args, sub_invokes: &[] },
+        }]);
+    }
+}
+
+// ---------- happy paths ----------
+
+#[test]
+fn small_payment_passes() {
+    let f = F::installed();
+    assert_eq!(f.pay(&f.shop, THRESHOLD), Ok(()));
+    assert_eq!(f.pay(&f.shop, 1), Ok(()));
+}
+
+#[test]
+fn matured_proposal_executes() {
+    let f = F::installed();
+    let id = f.propose(&f.shop, BIG);
+    assert_eq!(id, 0);
+    let p = f.c.get_pending(&f.account, &RULE_ID).get(0).unwrap();
+    assert_eq!(p.unlock_ledger, f.now() + DELAY);
+    assert_eq!(p.expiry_ledger, f.now() + DELAY + EXPIRY);
+    f.advance(DELAY);
+    assert_eq!(f.pay(&f.shop, BIG), Ok(()));
+    assert_eq!(f.c.get_pending(&f.account, &RULE_ID).len(), 0);
+}
+
+#[test]
+fn not_installed_is_refused() {
+    let f = F::new();
+    assert_eq!(f.pay(&f.shop, 1), Err(err(VetoWindowError::NotInstalled)));
+}
+
+// ---------- T1: large payment at once ----------
+
+#[test]
+fn t1_large_payment_without_proposal_is_refused() {
+    let f = F::installed();
+    assert_eq!(f.pay(&f.shop, THRESHOLD + 1), Err(err(VetoWindowError::NoMatchingProposal)));
+    assert_eq!(f.pay(&f.shop, i128::MAX), Err(err(VetoWindowError::NoMatchingProposal)));
+}
+
+// ---------- T2: execute before the guardian can react ----------
+
+#[test]
+fn t2_proposal_cannot_execute_before_unlock() {
+    let f = F::installed();
+    f.propose(&f.shop, BIG);
+    assert_eq!(f.pay(&f.shop, BIG), Err(err(VetoWindowError::ProposalNotMatured)));
+    f.advance(DELAY - 1);
+    assert_eq!(f.pay(&f.shop, BIG), Err(err(VetoWindowError::ProposalNotMatured)));
+    f.advance(1);
+    assert_eq!(f.pay(&f.shop, BIG), Ok(()));
+}
+
+#[test]
+fn t2_install_rejects_delay_below_minimum() {
+    let f = F::new();
+    let mut p = f.params();
+    p.delay_ledgers = MIN_DELAY_LEDGERS - 1;
+    assert_eq!(
+        f.c.try_install(&p, &f.rule, &f.account),
+        Err(Ok(err(VetoWindowError::InvalidParams)))
+    );
+    p.delay_ledgers = MIN_DELAY_LEDGERS;
+    f.c.install(&p, &f.rule, &f.account);
+}
+
+#[test]
+fn t2_set_params_rejects_delay_below_minimum() {
+    let f = F::installed();
+    let mut p = f.params();
+    p.delay_ledgers = 0;
+    assert_eq!(
+        f.c.try_set_params(&f.account, &RULE_ID, &p),
+        Err(Ok(err(VetoWindowError::InvalidParams)))
+    );
+}
+
+#[test]
+fn t2_shorter_delay_does_not_speed_up_open_proposals() {
+    let f = F::installed();
+    f.propose(&f.shop, BIG);
+    let mut p = f.params();
+    p.delay_ledgers = MIN_DELAY_LEDGERS;
+    f.c.set_params(&f.account, &RULE_ID, &p);
+    f.advance(MIN_DELAY_LEDGERS);
+    assert_eq!(f.pay(&f.shop, BIG), Err(err(VetoWindowError::ProposalNotMatured)));
+}
+
+// ---------- T3: undo a veto / reuse a cancelled id ----------
+
+#[test]
+fn t3_cancelled_proposal_never_executes() {
+    let f = F::installed();
+    let id = f.propose(&f.shop, BIG);
+    f.c.cancel(&f.account, &RULE_ID, &id);
+    f.advance(DELAY);
+    assert_eq!(f.pay(&f.shop, BIG), Err(err(VetoWindowError::NoMatchingProposal)));
+    assert_eq!(
+        f.c.try_cancel(&f.account, &RULE_ID, &id),
+        Err(Ok(err(VetoWindowError::ProposalNotFound)))
+    );
+}
+
+#[test]
+fn t3_ids_are_monotonic_even_across_reinstall() {
+    let f = F::installed();
+    assert_eq!(f.propose(&f.shop, BIG), 0);
+    f.c.cancel(&f.account, &RULE_ID, &0);
+    assert_eq!(f.propose(&f.shop, BIG), 1);
+    f.c.uninstall(&f.rule, &f.account);
+    f.c.install(&f.params(), &f.rule, &f.account);
+    assert_eq!(f.c.get_pending(&f.account, &RULE_ID).len(), 0);
+    assert_eq!(f.propose(&f.shop, BIG), 2);
+}
+
+#[test]
+fn t3_agent_cannot_cancel() {
+    let f = F::installed();
+    let id = f.propose(&f.shop, BIG);
+    f.only_auth(&f.agent, "cancel", (f.account.clone(), RULE_ID, id).into_val(&f.e));
+    assert_eq!(f.c.try_cancel(&f.account, &RULE_ID, &id), Err(Ok(auth_error())));
+}
+
+// ---------- T4: one approval used twice ----------
+
+#[test]
+fn t4_proposal_is_consumed_on_first_use() {
+    let f = F::installed();
+    f.propose(&f.shop, BIG);
+    f.advance(DELAY);
+    assert_eq!(f.pay(&f.shop, BIG), Ok(()));
+    assert_eq!(f.pay(&f.shop, BIG), Err(err(VetoWindowError::NoMatchingProposal)));
+}
+
+#[test]
+fn t4_two_equal_proposals_allow_exactly_two_payments() {
+    let f = F::installed();
+    f.propose(&f.shop, BIG);
+    f.propose(&f.shop, BIG);
+    f.advance(DELAY);
+    assert_eq!(f.pay(&f.shop, BIG), Ok(()));
+    assert_eq!(f.pay(&f.shop, BIG), Ok(()));
+    assert_eq!(f.pay(&f.shop, BIG), Err(err(VetoWindowError::NoMatchingProposal)));
+}
+
+// ---------- T5: approval reused for another recipient / amount ----------
+
+#[test]
+fn t5_match_is_exact_on_recipient_and_amount() {
+    let f = F::installed();
+    f.propose(&f.shop, BIG);
+    f.advance(DELAY);
+    assert_eq!(f.pay(&f.mallory, BIG), Err(err(VetoWindowError::NoMatchingProposal)));
+    assert_eq!(f.pay(&f.shop, BIG + 1), Err(err(VetoWindowError::NoMatchingProposal)));
+    assert_eq!(f.pay(&f.shop, BIG - 1), Err(err(VetoWindowError::NoMatchingProposal)));
+    assert_eq!(f.pay(&f.shop, BIG), Ok(()));
+}
+
+#[test]
+fn t5_muxed_id_is_part_of_the_recipient() {
+    let f = F::installed();
+    f.propose(&f.shop, BIG);
+    f.advance(DELAY);
+    let muxed = MuxedAddress::new(f.shop.clone(), 42);
+    let ctx = f.call("transfer", (f.account.clone(), muxed, BIG).into_val(&f.e));
+    assert_eq!(
+        f.c.try_enforce(&ctx, &f.rule.signers, &f.rule, &f.account),
+        Err(Ok(err(VetoWindowError::NoMatchingProposal)))
+    );
+}
+
+// ---------- T6: agent changes the parameters ----------
+
+#[test]
+fn t6_only_the_account_can_change_params() {
+    let f = F::installed();
+    let mut p = f.params();
+    p.threshold = i128::MAX;
+    let args: Vec<Val> = (f.account.clone(), RULE_ID, p.clone()).into_val(&f.e);
+    f.only_auth(&f.agent, "set_params", args.clone());
+    assert_eq!(f.c.try_set_params(&f.account, &RULE_ID, &p), Err(Ok(auth_error())));
+    f.only_auth(&f.guardian, "set_params", args.clone());
+    assert_eq!(f.c.try_set_params(&f.account, &RULE_ID, &p), Err(Ok(auth_error())));
+
+    f.only_auth(&f.account, "set_params", args);
+    f.c.set_params(&f.account, &RULE_ID, &p);
+    assert_eq!(f.c.get_config(&f.account, &RULE_ID).threshold, i128::MAX);
+}
+
+#[test]
+fn t6_only_the_account_can_uninstall() {
+    let f = F::installed();
+    f.only_auth(&f.agent, "uninstall", (f.rule.clone(), f.account.clone()).into_val(&f.e));
+    assert_eq!(f.c.try_uninstall(&f.rule, &f.account), Err(Ok(auth_error())));
+}
+
+#[test]
+fn t6_agent_and_guardian_must_differ() {
+    let f = F::new();
+    let mut p = f.params();
+    p.guardian = p.agent.clone();
+    assert_eq!(
+        f.c.try_install(&p, &f.rule, &f.account),
+        Err(Ok(err(VetoWindowError::InvalidParams)))
+    );
+}
+
+// ---------- T7: guardian (or a stranger) moves funds ----------
+
+#[test]
+fn t7_guardian_cannot_propose() {
+    let f = F::installed();
+    let to = MuxedAddress::from(&f.guardian);
+    let args: Vec<Val> = (f.account.clone(), RULE_ID, to.clone(), BIG).into_val(&f.e);
+    f.only_auth(&f.guardian, "propose", args);
+    assert_eq!(f.c.try_propose(&f.account, &RULE_ID, &to, &BIG), Err(Ok(auth_error())));
+}
+
+#[test]
+fn t7_stranger_cannot_propose_or_cancel() {
+    let f = F::installed();
+    let id = f.propose(&f.shop, BIG);
+    let to = MuxedAddress::from(&f.mallory);
+    let args: Vec<Val> = (f.account.clone(), RULE_ID, to.clone(), BIG).into_val(&f.e);
+    f.only_auth(&f.mallory, "propose", args);
+    assert_eq!(f.c.try_propose(&f.account, &RULE_ID, &to, &BIG), Err(Ok(auth_error())));
+    f.only_auth(&f.mallory, "cancel", (f.account.clone(), RULE_ID, id).into_val(&f.e));
+    assert_eq!(f.c.try_cancel(&f.account, &RULE_ID, &id), Err(Ok(auth_error())));
+}
+
+// ---------- T8: guardian key lost -> owner sets a new guardian ----------
+
+#[test]
+fn t8_owner_can_replace_the_guardian() {
+    let f = F::installed();
+    let new_guardian = Address::generate(&f.e);
+    let mut p = f.params();
+    p.guardian = new_guardian.clone();
+    f.c.set_params(&f.account, &RULE_ID, &p);
+    let id = f.propose(&f.shop, BIG);
+    f.only_auth(&new_guardian, "cancel", (f.account.clone(), RULE_ID, id).into_val(&f.e));
+    f.c.cancel(&f.account, &RULE_ID, &id);
+    assert_eq!(f.c.get_pending(&f.account, &RULE_ID).len(), 0);
+}
+
+// ---------- T11: calls other than a plain transfer ----------
+
+#[test]
+fn t11_only_plain_transfer_from_the_account_is_admitted() {
+    let f = F::installed();
+    let e = &f.e;
+    let shop = MuxedAddress::from(&f.shop);
+    let cases = [
+        f.call("approve", (f.account.clone(), f.shop.clone(), 1_i128, 100_u32).into_val(e)),
+        f.call(
+            "transfer_from",
+            (f.shop.clone(), f.account.clone(), f.shop.clone(), 1_i128).into_val(e),
+        ),
+        f.call("burn", (f.account.clone(), 1_i128).into_val(e)),
+        f.call("transfer", (f.mallory.clone(), shop.clone(), 1_i128).into_val(e)),
+        f.call("transfer", (f.account.clone(), shop.clone()).into_val(e)),
+        f.call("transfer", (f.account.clone(), shop.clone(), 1_u32).into_val(e)),
+        Context::Contract(ContractContext {
+            contract: Address::generate(e),
+            fn_name: Symbol::new(e, "transfer"),
+            args: (f.account.clone(), shop.clone(), 1_i128).into_val(e),
+        }),
+    ];
+    for ctx in cases.iter() {
+        assert_eq!(
+            f.c.try_enforce(ctx, &f.rule.signers, &f.rule, &f.account),
+            Err(Ok(err(VetoWindowError::NotAllowed)))
+        );
+    }
+    assert_eq!(f.pay(&f.shop, 0), Err(err(VetoWindowError::InvalidAmount)));
+    assert_eq!(f.pay(&f.shop, -5), Err(err(VetoWindowError::InvalidAmount)));
+}
+
+#[test]
+fn t11_no_authenticated_signer_is_refused() {
+    let f = F::installed();
+    let ctx = f.transfer(&f.shop, 1);
+    assert_eq!(
+        f.c.try_enforce(&ctx, &Vec::new(&f.e), &f.rule, &f.account),
+        Err(Ok(err(VetoWindowError::NotAllowed)))
+    );
+}
+
+#[test]
+fn t11_enforce_requires_the_account_auth() {
+    let f = F::installed();
+    f.e.set_auths(&[]);
+    let ctx = f.transfer(&f.shop, 1);
+    assert_eq!(
+        f.c.try_enforce(&ctx, &f.rule.signers, &f.rule, &f.account),
+        Err(Ok(auth_error()))
+    );
+}
+
+#[test]
+fn t11_install_needs_a_call_contract_rule() {
+    let f = F::new();
+    let mut rule = f.rule.clone();
+    rule.context_type = ContextRuleType::Default;
+    assert_eq!(
+        f.c.try_install(&f.params(), &rule, &f.account),
+        Err(Ok(err(VetoWindowError::OnlyCallContractAllowed)))
+    );
+}
+
+// ---------- T12: proposal spam ----------
+
+#[test]
+fn t12_open_proposals_are_capped_and_lapsed_ones_free_slots() {
+    let f = F::installed();
+    for _ in 0..MAX_OPEN_PROPOSALS {
+        f.propose(&f.shop, BIG);
+    }
+    let to = MuxedAddress::from(&f.shop);
+    assert_eq!(
+        f.c.try_propose(&f.account, &RULE_ID, &to, &BIG),
+        Err(Ok(err(VetoWindowError::TooManyOpenProposals)))
+    );
+    f.advance(DELAY + EXPIRY + 1);
+    f.propose(&f.shop, BIG);
+    assert_eq!(f.c.get_pending(&f.account, &RULE_ID).len(), 1);
+}
+
+#[test]
+fn t12_proposals_at_or_below_threshold_are_rejected() {
+    let f = F::installed();
+    let to = MuxedAddress::from(&f.shop);
+    assert_eq!(
+        f.c.try_propose(&f.account, &RULE_ID, &to, &THRESHOLD),
+        Err(Ok(err(VetoWindowError::BelowThreshold)))
+    );
+}
+
+// ---------- T13: stale approval used much later ----------
+
+#[test]
+fn t13_proposal_is_usable_until_expiry_ledger_included() {
+    let f = F::installed();
+    f.propose(&f.shop, BIG);
+    f.advance(DELAY + EXPIRY);
+    assert_eq!(f.pay(&f.shop, BIG), Ok(()));
+}
+
+#[test]
+fn t13_proposal_lapses_after_expiry() {
+    let f = F::installed();
+    f.propose(&f.shop, BIG);
+    f.advance(DELAY + EXPIRY + 1);
+    assert_eq!(f.pay(&f.shop, BIG), Err(err(VetoWindowError::ProposalExpired)));
+}
+
+// ---------- T14: another account (or rule) uses my proposal ----------
+
+#[test]
+fn t14_proposals_are_scoped_to_account_and_rule() {
+    let f = F::installed();
+    let other = Address::generate(&f.e);
+    f.c.install(&f.params(), &f.rule, &other);
+    let mut rule2 = f.rule.clone();
+    rule2.id = RULE_ID + 1;
+    f.c.install(&f.params(), &rule2, &f.account);
+
+    f.propose(&f.shop, BIG);
+    f.advance(DELAY);
+
+    let ctx = f.call("transfer", (other.clone(), MuxedAddress::from(&f.shop), BIG).into_val(&f.e));
+    assert_eq!(
+        f.c.try_enforce(&ctx, &f.rule.signers, &f.rule, &other),
+        Err(Ok(err(VetoWindowError::NoMatchingProposal)))
+    );
+    let ctx = f.transfer(&f.shop, BIG);
+    assert_eq!(
+        f.c.try_enforce(&ctx, &rule2.signers, &rule2, &f.account),
+        Err(Ok(err(VetoWindowError::NoMatchingProposal)))
+    );
+    assert_eq!(f.pay(&f.shop, BIG), Ok(()));
+}
+
+#[test]
+fn t14_cancel_is_scoped_to_account() {
+    let f = F::installed();
+    let other = Address::generate(&f.e);
+    f.c.install(&f.params(), &f.rule, &other);
+    let id = f.propose(&f.shop, BIG);
+    assert_eq!(
+        f.c.try_cancel(&other, &RULE_ID, &id),
+        Err(Ok(err(VetoWindowError::ProposalNotFound)))
+    );
+    assert_eq!(f.c.get_pending(&f.account, &RULE_ID).len(), 1);
+}
+
+// ---------- T15: storage TTL ----------
+
+#[test]
+fn t15_pending_entry_outlives_its_expiry() {
+    let f = F::installed();
+    let id = f.propose(&f.shop, BIG);
+    let p = f.c.get_pending(&f.account, &RULE_ID).get(0).unwrap();
+    let key = VetoWindowStorageKey::Pending(f.account.clone(), RULE_ID, id);
+    let ttl = f.e.as_contract(&f.policy, || f.e.storage().persistent().get_ttl(&key));
+    assert!(f.now() + ttl > p.expiry_ledger, "entry must live past its expiry");
+}
+
+#[test]
+fn t15_missing_entry_means_refused() {
+    let f = F::installed();
+    let id = f.propose(&f.shop, BIG);
+    f.advance(DELAY);
+    let key = VetoWindowStorageKey::Pending(f.account.clone(), RULE_ID, id);
+    f.e.as_contract(&f.policy, || f.e.storage().persistent().remove(&key));
+    assert_eq!(f.pay(&f.shop, BIG), Err(err(VetoWindowError::NoMatchingProposal)));
+}

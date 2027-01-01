@@ -1,0 +1,21 @@
+[package]
+name = "oz-account-example"
+edition = "2021"
+publish = false
+version = "0.1.0"
+license = "MIT"
+
+
+[lib]
+crate-type = ["cdylib"]
+doctest = false
+
+[dependencies]
+soroban-sdk = { workspace = true }
+stellar-accounts = { workspace = true }
+stellar-contract-utils = { workspace = true }
+
+
+[dev-dependencies]
+soroban-sdk = { workspace = true, features = ["testutils"] }
+

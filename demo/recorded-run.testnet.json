@@ -1,0 +1,99 @@
+{
+  "network": "testnet",
+  "contracts": {
+    "token_native_xlm_sac": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
+    "ed25519_verifier": "CAAVLAFZXTG7HRJBPJTRVS2AVM2JNJFM65WVVJYNVKCQINAU64ZG2VZ6",
+    "spending_limit_policy": "CBFY6UMQJRUXVWSSDUNHRICQHMCDGGLFXWR5A4DBDHURKSZTORNELKO5",
+    "recipient_guard_policy": "CB6DCXJEGT5UWVOOYUMS3KSNUBNJYDXA736JK4JBYMWHMMFUAPJUVUEZ",
+    "veto_window_policy": "CBNI4RAETDV7PEJEOOH5J6J2ADTBXQHX5TY5LJGDKLMVG3IXHHU7VJSP",
+    "smart_account": "CBASROAXHLGQHS4VCPZH33DTYY6DTTQZDQMYWLAFHGLD2SVJC3GOQIFA"
+  },
+  "agent_rule_id": 1,
+  "params": {
+    "threshold": 10,
+    "delayLedgers": 12,
+    "expiryLedgers": 720,
+    "spendingLimit": 200,
+    "periodLedgers": 17280,
+    "accountFunding": 200
+  },
+  "finished_at_ledger": 6548206,
+  "steps": [
+    {
+      "step": "1a small payment to the shop",
+      "outcome": "paid",
+      "amount_xlm": 5,
+      "to": "GCLVQSJTMJ7CYM6SLFMVKU2AHA23A3B6MUFQVKW5364PZQC2G3645V6V",
+      "tx": "e27014999da27aa637ed33fb4e056f6ffb00b85b72cb3ca6dc58fab25a2c5fa3"
+    },
+    {
+      "step": "1b small payment to a stranger (OpenZeppelin allowlist)",
+      "outcome": "refused",
+      "amount_xlm": 5,
+      "to": "GDJN4J76IV3CCAIAY5Y4WVUPOHRG6KLMI6IMCKMXXNM6G22B5ZXUE4PS",
+      "error_code": 3245,
+      "error": "recipient_guard: RecipientNotAllowed"
+    },
+    {
+      "step": "2 large payment, no proposal",
+      "outcome": "refused",
+      "amount_xlm": 50,
+      "to": "GCLVQSJTMJ7CYM6SLFMVKU2AHA23A3B6MUFQVKW5364PZQC2G3645V6V",
+      "error_code": 4106,
+      "error": "veto_window: NoMatchingProposal"
+    },
+    {
+      "step": "3a",
+      "outcome": "proposed",
+      "id": 0,
+      "amount_xlm": 50,
+      "unlock_ledger": 6548203,
+      "tx": "8508b35b8b2c4920ad4dd002883a435260b27444f095f770a6b0d56eefa3cbca"
+    },
+    {
+      "step": "3b guardian cancels",
+      "outcome": "cancelled",
+      "id": 0,
+      "tx": "12bbdb53b9df4dab91925f94ebe1a2180eb0d20157b1f19a42d0f17895779664"
+    },
+    {
+      "step": "3c large payment after the veto",
+      "outcome": "refused",
+      "amount_xlm": 50,
+      "to": "GCLVQSJTMJ7CYM6SLFMVKU2AHA23A3B6MUFQVKW5364PZQC2G3645V6V",
+      "error_code": 4106,
+      "error": "veto_window: NoMatchingProposal"
+    },
+    {
+      "step": "4a",
+      "outcome": "proposed",
+      "id": 1,
+      "amount_xlm": 50,
+      "unlock_ledger": 6548205,
+      "tx": "27b1e4985f9a1a9ded9803bb7346d156865be718884f7e585fd50ee5628b5459"
+    },
+    {
+      "step": "4b large payment before the wait is over",
+      "outcome": "refused",
+      "amount_xlm": 50,
+      "to": "GCLVQSJTMJ7CYM6SLFMVKU2AHA23A3B6MUFQVKW5364PZQC2G3645V6V",
+      "error_code": 4107,
+      "error": "veto_window: ProposalNotMatured"
+    },
+    {
+      "step": "4c large payment after the wait",
+      "outcome": "paid",
+      "amount_xlm": 50,
+      "to": "GCLVQSJTMJ7CYM6SLFMVKU2AHA23A3B6MUFQVKW5364PZQC2G3645V6V",
+      "tx": "848ffc65f427f8cfef9af045c4215bcee5d790af8fe533f4b0b234ed32f87ec9"
+    },
+    {
+      "step": "4d same payment again (proposal was consumed)",
+      "outcome": "refused",
+      "amount_xlm": 50,
+      "to": "GCLVQSJTMJ7CYM6SLFMVKU2AHA23A3B6MUFQVKW5364PZQC2G3645V6V",
+      "error_code": 4106,
+      "error": "veto_window: NoMatchingProposal"
+    }
+  ]
+}

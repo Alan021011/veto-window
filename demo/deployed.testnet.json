@@ -1,0 +1,41 @@
+{
+  "network": "testnet",
+  "identities": {
+    "owner": {
+      "name": "vw-owner",
+      "address": "GCX6FZVAIR6LACZLZZIBFTMAIY3JFIM2WO2VLRV2ZFWDW4SIRH53CZ67"
+    },
+    "agent": {
+      "name": "vw-agent",
+      "address": "GAYHB4DS7NIZZBTXNPVRRPKEJVSYYFDNNGIDDZXVFYQXFEELNMME2OTX"
+    },
+    "guardian": {
+      "name": "vw-guardian",
+      "address": "GDJN4J76IV3CCAIAY5Y4WVUPOHRG6KLMI6IMCKMXXNM6G22B5ZXUE4PS"
+    },
+    "shop": {
+      "name": "vw-shop",
+      "address": "GCLVQSJTMJ7CYM6SLFMVKU2AHA23A3B6MUFQVKW5364PZQC2G3645V6V"
+    }
+  },
+  "contracts": {
+    "token_native_xlm_sac": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
+    "ed25519_verifier": "CAAVLAFZXTG7HRJBPJTRVS2AVM2JNJFM65WVVJYNVKCQINAU64ZG2VZ6",
+    "spending_limit_policy": "CBFY6UMQJRUXVWSSDUNHRICQHMCDGGLFXWR5A4DBDHURKSZTORNELKO5",
+    "recipient_guard_policy": "CB6DCXJEGT5UWVOOYUMS3KSNUBNJYDXA736JK4JBYMWHMMFUAPJUVUEZ",
+    "veto_window_policy": "CBNI4RAETDV7PEJEOOH5J6J2ADTBXQHX5TY5LJGDKLMVG3IXHHU7VJSP",
+    "smart_account": "CBASROAXHLGQHS4VCPZH33DTYY6DTTQZDQMYWLAFHGLD2SVJC3GOQIFA"
+  },
+  "agent_rule_id": 1,
+  "params": {
+    "threshold": 10,
+    "delayLedgers": 12,
+    "expiryLedgers": 720,
+    "spendingLimit": 200,
+    "periodLedgers": 17280,
+    "accountFunding": 200
+  },
+  "setup_txs": {
+    "add_agent_rule": "dcdf58422c761fe16a3d914ff92839d6b89a850d92b025a3e722b038f3f36654"
+  }
+}
