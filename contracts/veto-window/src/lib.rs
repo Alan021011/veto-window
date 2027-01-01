@@ -28,7 +28,7 @@ mod test;
 
 use soroban_sdk::{
     auth::{Context, ContractContext},
-    contract, contractimpl, panic_with_error, symbol_short, Address, Env, MuxedAddress,
+    contract, contractimpl, panic_with_error, symbol_short, Address, Env, MuxedAddress, String,
     TryFromVal, Val, Vec,
 };
 use stellar_accounts::{
@@ -62,6 +62,9 @@ impl Policy for VetoWindow {
             panic_with_error!(e, VetoWindowError::NotAllowed)
         }
         let config = get_config(e, &smart_account, context_rule.id);
+        if is_frozen(e, &smart_account, context_rule.id) {
+            panic_with_error!(e, VetoWindowError::Frozen)
+        }
 
         let Context::Contract(ContractContext { contract, fn_name, args }) = &context else {
             panic_with_error!(e, VetoWindowError::NotAllowed)
@@ -122,7 +125,8 @@ impl Policy for VetoWindow {
 
 #[contractimpl]
 impl VetoWindow {
-    /// The agent announces a payment above the threshold. Returns its id.
+    /// The agent announces a payment above the threshold, with a short
+    /// reason for the guardian (at most 140 bytes). Returns its id.
     /// The payment can be executed from `unlock_ledger` to `expiry_ledger`
     /// (both included), unless the guardian cancels it first.
     pub fn propose(
@@ -131,13 +135,17 @@ impl VetoWindow {
         context_rule_id: u32,
         to: MuxedAddress,
         amount: i128,
+        memo: String,
     ) -> u64 {
         let config = get_config(e, &smart_account, context_rule_id);
         config.agent.require_auth();
+        if is_frozen(e, &smart_account, context_rule_id) {
+            panic_with_error!(e, VetoWindowError::Frozen)
+        }
         if amount <= config.threshold {
             panic_with_error!(e, VetoWindowError::BelowThreshold)
         }
-        let pending = add_pending(e, &smart_account, context_rule_id, &config, &to, amount);
+        let pending = add_pending(e, &smart_account, context_rule_id, &config, &to, amount, &memo);
         emit_proposed(e, &smart_account, context_rule_id, &pending);
         pending.id
     }
@@ -151,6 +159,34 @@ impl VetoWindow {
         }
         let pending = remove_pending(e, &smart_account, context_rule_id, id);
         emit_cancelled(e, &smart_account, context_rule_id, &pending, &guardian);
+    }
+
+    /// Emergency stop: a guardian deletes every open proposal and freezes
+    /// the rule, so even payments under the threshold are refused, until the
+    /// account itself calls `unfreeze`. For a leaked agent key. A guardian
+    /// can only stop payments this way, never make one.
+    pub fn emergency_stop(e: &Env, smart_account: Address, context_rule_id: u32, guardian: Address) -> u32 {
+        let config = get_config(e, &smart_account, context_rule_id);
+        guardian.require_auth();
+        if !config.guardians.contains(&guardian) {
+            panic_with_error!(e, VetoWindowError::NotGuardian)
+        }
+        let cancelled = clear_open(e, &smart_account, context_rule_id);
+        set_frozen(e, &smart_account, context_rule_id, true);
+        emit_emergency_stop(e, &smart_account, context_rule_id, &guardian, cancelled);
+        cancelled
+    }
+
+    /// The owner lifts an emergency stop (smart account auth, its admin rule).
+    pub fn unfreeze(e: &Env, smart_account: Address, context_rule_id: u32) {
+        smart_account.require_auth();
+        get_config(e, &smart_account, context_rule_id);
+        set_frozen(e, &smart_account, context_rule_id, false);
+        emit_unfrozen(e, &smart_account, context_rule_id);
+    }
+
+    pub fn is_frozen(e: &Env, smart_account: Address, context_rule_id: u32) -> bool {
+        storage::is_frozen(e, &smart_account, context_rule_id)
     }
 
     /// The owner fast-tracks a proposal it has checked: it can execute now

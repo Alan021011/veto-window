@@ -7,9 +7,13 @@
     "setup": "node setup.mjs",
     "demo": "node demo.mjs",
     "panel": "node panel.mjs",
-    "agent": "node agent.mjs"
+    "agent": "node agent.mjs",
+    "watch": "node watch.mjs",
+    "attack": "node attack.mjs"
   },
-  "engines": { "node": ">=20" },
+  "engines": {
+    "node": ">=20"
+  },
   "dependencies": {
     "@stellar/stellar-sdk": "17.5.0"
   }

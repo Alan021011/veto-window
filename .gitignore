@@ -6,4 +6,5 @@ demo/.state.json
 .partial.json
 demo/.partial.json
 demo/last-run.json
+demo/last-attack.json
 **/test_snapshots/

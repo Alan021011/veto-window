@@ -5,7 +5,7 @@
 //! data. Everything lives in persistent storage; TTLs are bumped on access.
 
 use soroban_sdk::{
-    contracterror, contractevent, contracttype, panic_with_error, Address, Env, MuxedAddress, Vec,
+    contracterror, contractevent, contracttype, panic_with_error, Address, Env, MuxedAddress, String, Vec,
 };
 
 // ################## CONSTANTS ##################
@@ -22,6 +22,8 @@ pub const MAX_DELAY_LEDGERS: u32 = 30 * DAY_IN_LEDGERS;
 pub const MAX_EXPIRY_LEDGERS: u32 = 7 * DAY_IN_LEDGERS;
 /// Open proposals allowed per account and rule.
 pub const MAX_OPEN_PROPOSALS: u32 = 10;
+/// Longest reason the agent may attach to a proposal, in bytes.
+pub const MAX_MEMO_LEN: u32 = 140;
 /// Guardians per account and rule.
 pub const MAX_GUARDIANS: u32 = 5;
 /// Extra delay tiers per account and rule.
@@ -104,6 +106,8 @@ pub struct Pending {
     pub id: u64,
     pub to: MuxedAddress,
     pub amount: i128,
+    /// Why the agent wants to pay (for the guardian; not checked on chain).
+    pub memo: String,
     /// First ledger at which it may execute.
     pub unlock_ledger: u32,
     /// Last ledger at which it may execute.
@@ -116,6 +120,8 @@ pub enum VetoWindowStorageKey {
     NextId(Address, u32),
     Open(Address, u32),
     Pending(Address, u32, u64),
+    /// Set by a guardian's emergency stop; cleared only by the account.
+    Frozen(Address, u32),
 }
 
 // ################## ERRORS ##################
@@ -143,6 +149,10 @@ pub enum VetoWindowError {
     BelowThreshold = 4111,
     /// `cancel` by an address that is not one of the guardians.
     NotGuardian = 4112,
+    /// The rule is frozen by a guardian's emergency stop.
+    Frozen = 4113,
+    /// The proposal's reason is longer than `MAX_MEMO_LEN` bytes.
+    MemoTooLong = 4114,
 }
 
 // ################## EVENTS ##################
@@ -157,6 +167,7 @@ pub struct Proposed {
     pub id: u64,
     pub to: MuxedAddress,
     pub amount: i128,
+    pub memo: String,
     pub unlock_ledger: u32,
     pub expiry_ledger: u32,
 }
@@ -170,6 +181,26 @@ pub struct Cancelled {
     pub context_rule_id: u32,
     pub id: u64,
     pub guardian: Address,
+}
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EmergencyStop {
+    #[topic]
+    pub smart_account: Address,
+    #[topic]
+    pub context_rule_id: u32,
+    pub guardian: Address,
+    pub cancelled: u32,
+}
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Unfrozen {
+    #[topic]
+    pub smart_account: Address,
+    #[topic]
+    pub context_rule_id: u32,
 }
 
 #[contractevent]
@@ -242,6 +273,7 @@ pub fn emit_proposed(e: &Env, a: &Address, rule: u32, p: &Pending) {
         id: p.id,
         to: p.to.clone(),
         amount: p.amount,
+        memo: p.memo.clone(),
         unlock_ledger: p.unlock_ledger,
         expiry_ledger: p.expiry_ledger,
     }
@@ -251,6 +283,15 @@ pub fn emit_proposed(e: &Env, a: &Address, rule: u32, p: &Pending) {
 pub fn emit_cancelled(e: &Env, a: &Address, rule: u32, p: &Pending, guardian: &Address) {
     Cancelled { smart_account: a.clone(), context_rule_id: rule, id: p.id, guardian: guardian.clone() }
         .publish(e);
+}
+
+pub fn emit_emergency_stop(e: &Env, a: &Address, rule: u32, guardian: &Address, cancelled: u32) {
+    EmergencyStop { smart_account: a.clone(), context_rule_id: rule, guardian: guardian.clone(), cancelled }
+        .publish(e);
+}
+
+pub fn emit_unfrozen(e: &Env, a: &Address, rule: u32) {
+    Unfrozen { smart_account: a.clone(), context_rule_id: rule }.publish(e);
 }
 
 pub fn emit_approved_early(e: &Env, a: &Address, rule: u32, p: &Pending) {
@@ -356,7 +397,11 @@ pub fn add_pending(
     config: &Config,
     to: &MuxedAddress,
     amount: i128,
+    memo: &String,
 ) -> Pending {
+    if memo.len() > MAX_MEMO_LEN {
+        panic_with_error!(e, VetoWindowError::MemoTooLong)
+    }
     let now = e.ledger().sequence();
 
     // Drop lapsed proposals so they don't hold a slot forever.
@@ -382,6 +427,7 @@ pub fn add_pending(
         id,
         to: to.clone(),
         amount,
+        memo: memo.clone(),
         unlock_ledger,
         expiry_ledger: unlock_ledger + config.expiry_ledgers,
     };
@@ -462,11 +508,38 @@ pub fn take_matching(e: &Env, a: &Address, rule: u32, to: &MuxedAddress, amount:
     panic_with_error!(e, VetoWindowError::NoMatchingProposal)
 }
 
-/// Deletes config and open proposals; keeps the id counter.
-pub fn remove_all(e: &Env, a: &Address, rule: u32) {
-    for id in get_open(e, a, rule).iter() {
+/// Deletes every open proposal; returns how many there were.
+pub fn clear_open(e: &Env, a: &Address, rule: u32) -> u32 {
+    let open = get_open(e, a, rule);
+    for id in open.iter() {
         e.storage().persistent().remove(&pending_key(a, rule, id));
     }
     e.storage().persistent().remove(&VetoWindowStorageKey::Open(a.clone(), rule));
+    open.len()
+}
+
+/// Deletes config, open proposals and the frozen flag; keeps the id counter.
+pub fn remove_all(e: &Env, a: &Address, rule: u32) {
+    clear_open(e, a, rule);
+    set_frozen(e, a, rule, false);
     e.storage().persistent().remove(&VetoWindowStorageKey::Config(a.clone(), rule));
+}
+
+pub fn is_frozen(e: &Env, a: &Address, rule: u32) -> bool {
+    let key = VetoWindowStorageKey::Frozen(a.clone(), rule);
+    let frozen = e.storage().persistent().has(&key);
+    if frozen {
+        e.storage().persistent().extend_ttl(&key, CONFIG_TTL_THRESHOLD, CONFIG_EXTEND_AMOUNT);
+    }
+    frozen
+}
+
+pub fn set_frozen(e: &Env, a: &Address, rule: u32, frozen: bool) {
+    let key = VetoWindowStorageKey::Frozen(a.clone(), rule);
+    if frozen {
+        e.storage().persistent().set(&key, &true);
+        e.storage().persistent().extend_ttl(&key, CONFIG_TTL_THRESHOLD, CONFIG_EXTEND_AMOUNT);
+    } else {
+        e.storage().persistent().remove(&key);
+    }
 }

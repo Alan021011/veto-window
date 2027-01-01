@@ -1,4 +1,4 @@
-# Veto Window: design and threat model (v0.2)
+# Veto Window: design and threat model (v0.3)
 
 ## What it is
 
@@ -28,7 +28,7 @@ The agent's context rule is scoped to one token contract (for example testnet US
 
 The rule is simple: **a guardian can only remove a payment, never add or speed one up.** The agent can only propose: it can't cancel, shorten the wait or change parameters. Only the owner (the account's admin rule) can fast-track a proposal it has checked, or change parameters.
 
-v0.2 additions: several guardians (any one can veto), owner fast-track (`approve`), and delay tiers (bigger amounts wait longer). See T16–T18.
+v0.3 adds an emergency stop (T19, T20) and a model-based random test that checks thousands of random operations against a reference model. v0.2 additions: several guardians (any one can veto), owner fast-track (`approve`), and delay tiers (bigger amounts wait longer). See T16–T18.
 
 ## Assets
 
@@ -67,6 +67,8 @@ v0.2 additions: several guardians (any one can veto), owner fast-track (`approve
 | T16 | One guardian is asleep, offline or lost its key | up to 5 guardians; any one of them can veto; none of them can propose, approve or change anything; the list is validated (non-empty, distinct, never the agent) | yes |
 | T17 | A fast-track path becomes a bypass | only the smart account itself (its admin rule) can `approve`; the agent rule is scoped to the token contract, so the agent cannot authorize a call to the policy; fast-track never extends the expiry and the payment is still single-use and exact | yes |
 | T18 | A very large payment gets the same short wait as a medium one | optional delay tiers: amounts above each tier wait at least that tier's delay; tiers must increase and never be shorter than the base delay | yes |
+| T19 | The agent key leaks and the attacker drains the account with many small payments, or queues large ones faster than guardians can veto | `emergency_stop`: any guardian deletes every open proposal and freezes the rule, so even payments under the threshold are refused; only the account (admin rule) can `unfreeze` | yes |
+| T20 | A malicious or careless guardian abuses its power | a guardian can only stop payments (veto, emergency stop), never make, speed up or redirect one; the worst it can do is freeze the agent, which the owner undoes with `unfreeze` and fixes by replacing the guardian with `set_params` | yes (by design) |
 
 ## Out of scope (stated in the README)
 

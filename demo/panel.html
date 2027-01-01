@@ -39,6 +39,11 @@
   .empty { color: var(--muted); font-size: 14px; padding: 8px 0; }
   .log { font-size: 13px; max-height: 340px; overflow: auto; }
   .log div { padding: 6px 0; border-bottom: 1px dashed var(--line); }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line, #2a2f37); white-space: nowrap; }
+  td:nth-child(5) { white-space: normal; max-width: 360px; }
+  th { color: var(--muted, #8b949e); font-weight: 500; }
+  .memo { font-style: italic; margin: 4px 0; opacity: .9; }
   .ok { color: var(--ok); } .bad { color: var(--bad); } .warn { color: var(--warn); }
   a { color: var(--accent); text-decoration: none; } a:hover { text-decoration: underline; }
   code { font-size: 12px; color: var(--muted); }
@@ -61,6 +66,10 @@
         <div class="stat"><b id="ledger">…</b><span>current ledger</span></div>
       </div>
     </section>
+    <section style="margin-top:20px" id="guardbox">
+      <h2>Guardian emergency</h2>
+      <div id="frozen"></div>
+    </section>
     <section style="margin-top:20px">
       <h2>Pending large payments</h2>
       <div id="pending"><div class="empty">Loading…</div></div>
@@ -71,6 +80,9 @@
       <h2>Act as the agent</h2>
       <div class="row">
         <input id="amt" type="number" min="1" value="50"> XLM
+        <input id="memo" type="text" maxlength="140" placeholder="reason (shown to the guardian)" value="invoice 1042, hosting" style="flex:1;min-width:180px">
+      </div>
+      <div class="row" style="margin-top:8px">
         <button data-act="pay">Pay the shop</button>
         <button data-act="propose">Propose</button>
         <button data-act="pay-stranger">Pay a stranger</button>
@@ -83,10 +95,18 @@
     </section>
   </div>
 </main>
+<main style="padding-top:0">
+  <section style="grid-column:1/-1">
+    <h2>Audit history <span class="sub">every Veto Window event of this account, read from the chain · <a href="/api/history.csv" download="veto-window-history.csv">export CSV</a></span></h2>
+    <div style="overflow-x:auto"><table id="history"><thead><tr><th>Ledger</th><th>Event</th><th>#</th><th>Amount</th><th>Reason</th><th>By</th><th>Tx</th></tr></thead><tbody></tbody></table></div>
+  </section>
+</main>
 <script>
 const $ = (id) => document.getElementById(id);
 const xlm = (s) => (Number(BigInt(s)) / 1e7).toLocaleString(undefined, { maximumFractionDigits: 2 });
 const short = (a) => a.slice(0, 5) + "…" + a.slice(-4);
+const esc = (t) => String(t ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+
 let S = null, seen = new Set(), firstLoad = true;
 
 function logLine(html) {
@@ -108,6 +128,15 @@ async function refresh() {
   $("shopbal").textContent = xlm(S.shopBalance);
   $("thr").textContent = "≤ " + xlm(c.threshold);
   $("ledger").textContent = S.ledger.toLocaleString();
+  const fz = S.frozen ? "1" : "0";
+  if ($("frozen").dataset.state !== fz) {
+    $("frozen").dataset.state = fz;
+    $("frozen").innerHTML = S.frozen
+      ? `<p class="bad"><b>Frozen.</b> Every agent payment is refused, even small ones, until the owner unfreezes.</p>
+         <button data-act="unfreeze">Unfreeze (owner)</button>`
+      : `<p>Agent key leaked? Any guardian can delete every pending payment and freeze the agent, small payments included. Only the owner can undo it.</p>
+         <button class="veto" data-act="stop">Emergency stop (guardian)</button>`;
+  }
   $("rules").innerHTML = `
     <li>Up to ${xlm(c.threshold)} XLM: paid at once (still counted by the daily spending limit).</li>
     <li>More: propose first, then wait ${c.delay_ledgers} ledgers (~${c.delay_ledgers * 5} s) while any of the ${c.guardians.length} guardians can veto.</li>
@@ -123,15 +152,39 @@ async function refresh() {
     if (firstLoad) continue;
     const d = ev.data, tx = `<a target="_blank" href="${S.explorer}/tx/${ev.tx}">tx</a>`;
     const text = {
-      proposed: `<span class="warn">● Proposed</span> #${d.id}: ${xlm(d.amount)} XLM, unlocks at ledger ${d.unlock_ledger}`,
+      proposed: `<span class="warn">● Proposed</span> #${d.id}: ${xlm(d.amount)} XLM "${esc(d.memo)}", unlocks at ledger ${d.unlock_ledger}`,
       cancelled: `<span class="bad">● Vetoed</span> #${d.id} by ${short(d.guardian)}`,
       approved_early: `<span class="ok">● Fast-tracked by the owner</span> #${d.id}`,
+      emergency_stop: `<span class="bad">● EMERGENCY STOP</span> by ${short(d.guardian)}, ${d.cancelled} deleted`,
+      unfrozen: `<span class="ok">● Unfrozen by the owner</span>`,
       executed: `<span class="ok">● Executed</span> #${d.id}: ${xlm(d.amount)} XLM`,
       small_payment_allowed: `<span class="ok">● Small payment</span> ${xlm(d.amount)} XLM`,
     }[ev.name] ?? `● ${ev.name}`;
     logLine(`${text} <code>event</code> ${tx}`);
   }
   firstLoad = false;
+  renderHistory();
+}
+
+const EVENT_LABEL = {
+  proposed: ["warn", "proposed"], cancelled: ["bad", "vetoed"], executed: ["ok", "executed"],
+  small_payment_allowed: ["ok", "small payment"], approved_early: ["ok", "fast-tracked"],
+  emergency_stop: ["bad", "EMERGENCY STOP"], unfrozen: ["ok", "unfrozen"],
+  veto_window_installed: ["", "installed"], params_updated: ["", "params updated"], veto_window_uninstalled: ["", "uninstalled"],
+};
+let historyKey = "";
+function renderHistory() {
+  const key = S.feed.map((f) => f.id).join();
+  if (key === historyKey) return;
+  historyKey = key;
+  const rows = S.feed.map((f) => {
+    const d = f.data ?? {}, [cls, label] = EVENT_LABEL[f.name] ?? ["", f.name];
+    const by = d.guardian ? short(d.guardian) : f.name === "proposed" ? "agent" : ["approved_early", "unfrozen", "params_updated"].includes(f.name) ? "owner" : "";
+    return `<tr><td>${f.ledger.toLocaleString()}</td><td class="${cls}">${label}</td><td>${d.id ?? ""}</td>
+      <td>${d.amount !== undefined ? xlm(d.amount) + " XLM" : d.cancelled !== undefined ? d.cancelled + " deleted" : ""}</td>
+      <td>${esc(d.memo)}</td><td>${by}</td><td><a target="_blank" href="${S.explorer}/tx/${f.tx}">${f.tx.slice(0, 8)}…</a></td></tr>`;
+  });
+  document.querySelector("#history tbody").innerHTML = rows.join("") || `<tr><td colspan="7" class="empty">No events yet.</td></tr>`;
 }
 
 // Re-render the pending list only when its structure changes (new, gone,
@@ -172,6 +225,7 @@ function renderPending(c) {
         ${ready ? `<button data-exec="${p.amount}">Execute (agent)</button>` : `<button data-approve="${p.id}" title="Owner (admin rule) fast-tracks a payment it has checked">Fast-track (owner)</button>`}
         <button class="veto" data-veto="${p.id}">Veto</button>
       </div>
+      ${p.memo ? `<div class="memo">“${esc(p.memo)}”</div>` : ""}
       <div class="meta">proposal #${p.id} · unlocks at ledger ${p.unlock_ledger} · expires at ${p.expiry_ledger}</div>
       <div class="bar"><i class="${ready ? "ready" : ""}" style="width:${pct}%"></i></div>
     </div>`).join("");
@@ -196,8 +250,10 @@ document.addEventListener("click", (e) => {
   const amount = Number($("amt").value);
   if (b.dataset.act === "pay") act("/api/pay", { amount }, b);
   if (b.dataset.act === "pay-stranger") act("/api/pay", { amount, to: "stranger" }, b);
-  if (b.dataset.act === "propose") act("/api/propose", { amount }, b);
+  if (b.dataset.act === "propose") act("/api/propose", { amount, memo: $("memo").value }, b);
   if (b.dataset.veto) act("/api/cancel", { id: b.dataset.veto }, b);
+  if (b.dataset.act === "stop") act("/api/stop", {}, b);
+  if (b.dataset.act === "unfreeze") act("/api/unfreeze", {}, b);
   if (b.dataset.approve) act("/api/approve", { id: b.dataset.approve }, b);
   if (b.dataset.exec) act("/api/pay", { amount: Number(BigInt(b.dataset.exec)) / 1e7 }, b);
 });

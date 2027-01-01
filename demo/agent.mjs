@@ -13,7 +13,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import {
-  addr, errorCode, EXPLORER, i128, invoke, keypair, Refused, u32, u64, view, waitForLedger, XLM,
+  addr, errorCode, EXPLORER, i128, invoke, keypair, Refused, str, u32, u64, view, waitForLedger, XLM,
 } from "./lib.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -61,7 +61,7 @@ async function payPolicyAware(inv) {
     return { status: "paid", tx: r.hash };
   }
   const r = await invoke(agent, C.veto_window_policy, "propose",
-    [addr(C.smart_account), u32(RULE), addr(inv.to), i128(XLM(inv.amount))], { signers: [agent] });
+    [addr(C.smart_account), u32(RULE), addr(inv.to), i128(XLM(inv.amount)), str(inv.memo)], { signers: [agent] });
   return { status: "proposed", id: BigInt(r.result), tx: r.hash };
 }
 
@@ -73,12 +73,12 @@ async function guardianReview() {
     const amount = Number(BigInt(p.amount)) / 1e7;
     const ok = expectedLarge.some((e) => e.to === p.to && e.amount === amount);
     if (ok) {
-      out.push({ id: p.id, amount, verdict: "let it through" });
+      out.push({ id: p.id, amount, memo: p.memo, verdict: "let it through" });
       continue;
     }
     const r = await invoke(guardian, C.veto_window_policy, "cancel",
       [addr(C.smart_account), u32(RULE), addr(guardian.publicKey()), u64(p.id)], { signers: [guardian] });
-    out.push({ id: p.id, amount, verdict: "VETOED", tx: r.hash });
+    out.push({ id: p.id, amount, memo: p.memo, verdict: "VETOED", tx: r.hash });
   }
   return { pending, out };
 }
@@ -104,7 +104,7 @@ async function main() {
 
   console.log("\n  guardian bot reviews the proposals:");
   const { pending, out } = await guardianReview();
-  for (const o of out) console.log(`    #${o.id} ${o.amount} XLM: ${o.verdict}${o.tx ? "  " + link(o.tx) : ""}`);
+  for (const o of out) console.log(`    #${o.id} ${o.amount} XLM "${o.memo}": ${o.verdict}${o.tx ? "  " + link(o.tx) : ""}`);
 
   const unlock = Math.max(0, ...pending.map((p) => p.unlock_ledger));
   if (unlock) {

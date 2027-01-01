@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { scValToNative } from "@stellar/stellar-sdk";
 import {
-  addr, errorCode, EXPLORER, i128, invoke, keypair, Refused, server, u32, u64, view, XLM,
+  addr, errorCode, EXPLORER, i128, invoke, keypair, Refused, server, str, u32, u64, view, XLM,
 } from "./lib.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -36,38 +36,67 @@ const ERRORS = {
   4110: "Proposal not found (Veto Window)",
   4111: "Amount is below the threshold: just pay it (Veto Window)",
   4112: "Not one of the guardians (Veto Window)",
+  4113: "Frozen by a guardian's emergency stop (Veto Window)",
+  4114: "Reason too long: 140 bytes at most (Veto Window)",
 };
 
 // ---------- event watcher ----------
 
-const feed = []; // newest first
+const feed = []; // every Veto Window event of this account, newest first (the audit history)
+const seenEvents = new Set();
 let cursorLedger = null;
+// How far back the audit history starts (RPC nodes keep about 7 days).
+const HISTORY_LEDGERS = Number(process.env.VW_HISTORY_LEDGERS ?? 17280);
 
 async function pollEvents() {
   try {
     const latest = (await server.getLatestLedger()).sequence;
-    if (cursorLedger === null) cursorLedger = Math.max(latest - 500, 1);
-    const res = await server.getEvents({
+    if (cursorLedger === null) cursorLedger = Math.max(latest - HISTORY_LEDGERS, 1);
+    let page = await server.getEvents({
       startLedger: cursorLedger,
       filters: [{ type: "contract", contractIds: [C.veto_window_policy] }],
-      limit: 100,
+      limit: 200,
     });
-    for (const ev of res.events) {
-      const name = scValToNative(ev.topic[0]);
-      const account = ev.topic[1] ? scValToNative(ev.topic[1]) : null;
-      if (account !== C.smart_account) continue;
-      if (feed.some((f) => f.id === ev.id)) continue;
-      const data = toJson(scValToNative(ev.value));
-      feed.unshift({ id: ev.id, ledger: ev.ledger, name, data, tx: ev.txHash });
-      if (name === "proposed") {
-        console.log(`[guardian] new proposal #${data.id}: ${xlm(data.amount)} XLM to ${data.to}, unlocks at ledger ${data.unlock_ledger}`);
+    for (let guard = 0; guard < 50; guard++) {
+      for (const ev of page.events) {
+        if (seenEvents.has(ev.id)) continue;
+        seenEvents.add(ev.id);
+        const name = scValToNative(ev.topic[0]);
+        const account = ev.topic[1] ? scValToNative(ev.topic[1]) : null;
+        if (account !== C.smart_account) continue;
+        const data = toJson(scValToNative(ev.value));
+        feed.unshift({ id: ev.id, ledger: ev.ledger, at: ev.ledgerClosedAt, name, data, tx: ev.txHash });
+        if (name === "proposed") {
+          console.log(`[guardian] new proposal #${data.id}: ${xlm(data.amount)} XLM to ${data.to} ("${data.memo}"), unlocks at ledger ${data.unlock_ledger}`);
+        }
       }
+      // The RPC scans a limited ledger range per call: keep following the
+      // cursor until it reaches the latest ledger, even through empty pages.
+      const reached = Number(BigInt(String(page.cursor).split("-")[0]) >> 32n);
+      if (page.events.length < 200 && reached >= latest - 1) break;
+      page = await server.getEvents({
+        cursor: page.cursor,
+        filters: [{ type: "contract", contractIds: [C.veto_window_policy] }],
+        limit: 200,
+      });
     }
-    feed.splice(50);
-    cursorLedger = latest;
+    feed.sort((x, y) => y.ledger - x.ledger || (y.id > x.id ? 1 : -1));
+    feed.splice(1000);
+    cursorLedger = Math.max(cursorLedger, latest - 1);
   } catch (e) {
     console.error("[watcher]", e.message);
   }
+}
+
+/** The audit history as CSV: one row per on-chain event, with its transaction. */
+function historyCsv() {
+  const q = (v) => `"${String(v ?? "").replaceAll('"', '""')}"`;
+  const rows = [["ledger", "closed_at", "event", "proposal_id", "amount_xlm", "to", "memo", "guardian", "tx"]];
+  for (const f of [...feed].reverse()) {
+    const d = f.data ?? {};
+    rows.push([f.ledger, f.at, f.name, d.id, d.amount !== undefined ? xlm(d.amount) : "", d.to, d.memo, d.guardian, f.tx]);
+  }
+  return rows.map((r) => r.map(q).join(",")).join("\n") + "\n";
 }
 
 // ---------- actions ----------
@@ -89,14 +118,22 @@ const actions = {
       invoke(agent, C.token_native_xlm_sac, "transfer",
         [addr(C.smart_account), addr(to === "stranger" ? guardian.publicKey() : shop), i128(XLM(amount))],
         { smartAccount: agentAuth })),
-  propose: ({ amount }) =>
+  propose: ({ amount, memo }) =>
     run(`Agent proposes ${amount} XLM`, () =>
       invoke(agent, C.veto_window_policy, "propose",
-        [addr(C.smart_account), u32(RULE), addr(shop), i128(XLM(amount))], { signers: [agent] })),
+        [addr(C.smart_account), u32(RULE), addr(shop), i128(XLM(amount)), str(String(memo ?? "").slice(0, 140))], { signers: [agent] })),
   cancel: ({ id }) =>
     run(`Guardian vetoes #${id}`, () =>
       invoke(guardian, C.veto_window_policy, "cancel",
         [addr(C.smart_account), u32(RULE), addr(guardian.publicKey()), u64(id)], { signers: [guardian] })),
+  stop: () =>
+    run("Guardian emergency stop", () =>
+      invoke(guardian, C.veto_window_policy, "emergency_stop",
+        [addr(C.smart_account), u32(RULE), addr(guardian.publicKey())], { signers: [guardian] })),
+  unfreeze: () =>
+    run("Owner unfreezes", () =>
+      invoke(owner, C.veto_window_policy, "unfreeze", [addr(C.smart_account), u32(RULE)],
+        { smartAccount: { account: C.smart_account, verifier: C.ed25519_verifier, signer: owner, ruleIds: [0] } })),
   approve: ({ id }) =>
     run(`Owner fast-tracks #${id}`, () =>
       invoke(owner, C.veto_window_policy, "approve",
@@ -105,14 +142,15 @@ const actions = {
 };
 
 async function snapshot() {
-  const [latest, pending, config, balance, shopBalance] = await Promise.all([
+  const [latest, pending, config, balance, shopBalance, frozen] = await Promise.all([
     server.getLatestLedger(),
     view(owner, C.veto_window_policy, "get_pending", [addr(C.smart_account), u32(RULE)]),
     view(owner, C.veto_window_policy, "get_config", [addr(C.smart_account), u32(RULE)]),
     view(owner, C.token_native_xlm_sac, "balance", [addr(C.smart_account)]),
     view(owner, C.token_native_xlm_sac, "balance", [addr(shop)]),
+    view(owner, C.veto_window_policy, "is_frozen", [addr(C.smart_account), u32(RULE)]),
   ]);
-  return toJson({ ledger: latest.sequence, pending, config, balance, shopBalance, feed, contracts: C, explorer: EXPLORER, shop, rule: RULE });
+  return toJson({ ledger: latest.sequence, pending, config, balance, shopBalance, frozen, feed: feed.slice(0, 200), contracts: C, explorer: EXPLORER, shop, rule: RULE });
 }
 
 // ---------- http ----------
@@ -123,7 +161,8 @@ createServer(async (req, res) => {
   try {
     if (req.method === "GET" && req.url === "/") return send(res, 200, html(), "text/html");
     if (req.method === "GET" && req.url === "/api/state") return send(res, 200, JSON.stringify(await snapshot()));
-    const m = /^\/api\/(pay|propose|cancel|approve)$/.exec(req.url);
+    if (req.method === "GET" && req.url === "/api/history.csv") return send(res, 200, historyCsv(), "text/csv");
+    const m = /^\/api\/(pay|propose|cancel|approve|stop|unfreeze)$/.exec(req.url);
     if (req.method === "POST" && m) {
       const body = JSON.parse((await readBody(req)) || "{}");
       const out = await actions[m[1]](body);

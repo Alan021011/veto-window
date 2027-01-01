@@ -6,7 +6,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import {
-  addr, errorCode, EXPLORER, i128, invoke, keypair, Refused, server, u32, u64, view, waitForLedger, XLM,
+  addr, errorCode, EXPLORER, i128, invoke, keypair, Refused, server, str, u32, u64, view, waitForLedger, XLM,
 } from "./lib.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -59,7 +59,7 @@ async function cancel(label, g, id) {
 
 async function propose(label, xlm) {
   const r = await invoke(agent, C.veto_window_policy, "propose",
-    [addr(C.smart_account), u32(RULE), addr(shop), i128(XLM(xlm))], { signers: [agent] });
+    [addr(C.smart_account), u32(RULE), addr(shop), i128(XLM(xlm)), str(`demo step ${label}`)], { signers: [agent] });
   const pending = (await view(owner, C.veto_window_policy, "get_pending", [addr(C.smart_account), u32(RULE)]))
     .find((p) => BigInt(p.id) === BigInt(r.result));
   console.log(`   ${label}: agent proposes ${xlm} XLM -> id ${r.result}, unlocks at ledger ${pending.unlock_ledger}  ${EXPLORER}/tx/${r.hash}`);

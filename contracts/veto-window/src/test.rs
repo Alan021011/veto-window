@@ -17,7 +17,7 @@ use soroban_sdk::{
 use stellar_accounts::smart_account::{ContextRule, ContextRuleType, Signer};
 
 use crate::{
-    storage::{VetoWindowStorageKey, MAX_GUARDIANS, MAX_OPEN_PROPOSALS, MIN_DELAY_LEDGERS},
+    storage::{VetoWindowStorageKey, MAX_GUARDIANS, MAX_MEMO_LEN, MAX_OPEN_PROPOSALS, MIN_DELAY_LEDGERS},
     DelayTier, VetoWindow, VetoWindowAccountParams, VetoWindowClient, VetoWindowError,
 };
 
@@ -129,7 +129,11 @@ impl F {
     }
 
     fn propose(&self, to: &Address, amount: i128) -> u64 {
-        self.c.propose(&self.account, &RULE_ID, &MuxedAddress::from(to), &amount)
+        self.c.propose(&self.account, &RULE_ID, &MuxedAddress::from(to), &amount, &self.memo())
+    }
+
+    fn memo(&self) -> String {
+        String::from_str(&self.e, "invoice 42, hosting")
     }
 
     fn advance(&self, ledgers: u32) {
@@ -366,9 +370,9 @@ fn t6_agent_and_guardian_must_differ() {
 fn t7_guardian_cannot_propose() {
     let f = F::installed();
     let to = MuxedAddress::from(&f.guardian);
-    let args: Vec<Val> = (f.account.clone(), RULE_ID, to.clone(), BIG).into_val(&f.e);
+    let args: Vec<Val> = (f.account.clone(), RULE_ID, to.clone(), BIG, f.memo()).into_val(&f.e);
     f.only_auth(&f.guardian, "propose", args);
-    assert_eq!(f.c.try_propose(&f.account, &RULE_ID, &to, &BIG), Err(Ok(auth_error())));
+    assert_eq!(f.c.try_propose(&f.account, &RULE_ID, &to, &BIG, &f.memo()), Err(Ok(auth_error())));
 }
 
 #[test]
@@ -376,9 +380,9 @@ fn t7_stranger_cannot_propose_or_cancel() {
     let f = F::installed();
     let id = f.propose(&f.shop, BIG);
     let to = MuxedAddress::from(&f.mallory);
-    let args: Vec<Val> = (f.account.clone(), RULE_ID, to.clone(), BIG).into_val(&f.e);
+    let args: Vec<Val> = (f.account.clone(), RULE_ID, to.clone(), BIG, f.memo()).into_val(&f.e);
     f.only_auth(&f.mallory, "propose", args);
-    assert_eq!(f.c.try_propose(&f.account, &RULE_ID, &to, &BIG), Err(Ok(auth_error())));
+    assert_eq!(f.c.try_propose(&f.account, &RULE_ID, &to, &BIG, &f.memo()), Err(Ok(auth_error())));
     f.only_auth(&f.mallory, "cancel", (f.account.clone(), RULE_ID, f.mallory.clone(), id).into_val(&f.e));
     assert_eq!(
         f.c.try_cancel(&f.account, &RULE_ID, &f.mallory, &id),
@@ -482,7 +486,7 @@ fn t12_open_proposals_are_capped_and_lapsed_ones_free_slots() {
     }
     let to = MuxedAddress::from(&f.shop);
     assert_eq!(
-        f.c.try_propose(&f.account, &RULE_ID, &to, &BIG),
+        f.c.try_propose(&f.account, &RULE_ID, &to, &BIG, &f.memo()),
         Err(Ok(err(VetoWindowError::TooManyOpenProposals)))
     );
     f.advance(DELAY + EXPIRY + 1);
@@ -495,7 +499,7 @@ fn t12_proposals_at_or_below_threshold_are_rejected() {
     let f = F::installed();
     let to = MuxedAddress::from(&f.shop);
     assert_eq!(
-        f.c.try_propose(&f.account, &RULE_ID, &to, &THRESHOLD),
+        f.c.try_propose(&f.account, &RULE_ID, &to, &THRESHOLD, &f.memo()),
         Err(Ok(err(VetoWindowError::BelowThreshold)))
     );
 }
@@ -721,4 +725,244 @@ fn t18_tiers_are_validated() {
         );
     }
     f.c.install(&tiered(&f), &f.rule, &f.account);
+}
+
+// ---------- T19: emergency stop ----------
+
+#[test]
+fn t19_guardian_emergency_stop_freezes_everything() {
+    let f = F::installed();
+    f.propose(&f.shop, BIG);
+    f.propose(&f.shop, BIG * 2);
+    f.advance(DELAY);
+    assert_eq!(f.c.emergency_stop(&f.account, &RULE_ID, &f.guardian), 2);
+    assert!(f.c.is_frozen(&f.account, &RULE_ID));
+    assert_eq!(f.c.get_pending(&f.account, &RULE_ID).len(), 0);
+    // Even small payments stop, and the agent cannot queue new ones.
+    assert_eq!(f.pay(&f.shop, 1), Err(err(VetoWindowError::Frozen)));
+    assert_eq!(f.pay(&f.shop, BIG), Err(err(VetoWindowError::Frozen)));
+    assert_eq!(
+        f.c.try_propose(&f.account, &RULE_ID, &MuxedAddress::from(&f.shop), &BIG, &f.memo()),
+        Err(Ok(err(VetoWindowError::Frozen)))
+    );
+    // Only the account lifts it.
+    f.c.unfreeze(&f.account, &RULE_ID);
+    assert!(!f.c.is_frozen(&f.account, &RULE_ID));
+    assert_eq!(f.pay(&f.shop, 1), Ok(()));
+}
+
+#[test]
+fn t19_only_guardians_stop_and_only_the_account_unfreezes() {
+    let f = F::installed();
+    let stop = |who: &Address| -> Vec<Val> { (f.account.clone(), RULE_ID, who.clone()).into_val(&f.e) };
+    f.only_auth(&f.agent, "emergency_stop", stop(&f.agent));
+    assert_eq!(
+        f.c.try_emergency_stop(&f.account, &RULE_ID, &f.agent),
+        Err(Ok(err(VetoWindowError::NotGuardian)))
+    );
+    f.only_auth(&f.mallory, "emergency_stop", stop(&f.guardian));
+    assert_eq!(f.c.try_emergency_stop(&f.account, &RULE_ID, &f.guardian), Err(Ok(auth_error())));
+
+    f.e.mock_all_auths();
+    f.c.emergency_stop(&f.account, &RULE_ID, &f.guardian);
+    let args: Vec<Val> = (f.account.clone(), RULE_ID).into_val(&f.e);
+    for who in [&f.agent, &f.guardian] {
+        f.only_auth(who, "unfreeze", args.clone());
+        assert_eq!(f.c.try_unfreeze(&f.account, &RULE_ID), Err(Ok(auth_error())));
+    }
+    f.e.mock_all_auths();
+    assert!(f.c.is_frozen(&f.account, &RULE_ID));
+}
+
+#[test]
+fn t19_uninstall_clears_the_freeze() {
+    let f = F::installed();
+    f.c.emergency_stop(&f.account, &RULE_ID, &f.guardian);
+    f.c.uninstall(&f.rule, &f.account);
+    f.c.install(&f.params(), &f.rule, &f.account);
+    assert!(!f.c.is_frozen(&f.account, &RULE_ID));
+}
+
+// ---------- Model-based random test ----------
+//
+// Thousands of random operations (propose, cancel, approve, pay, wait,
+// emergency stop, unfreeze) against a tiny reference model written from the
+// spec. Every payment must get exactly the answer the model predicts, and
+// the model's core property is checked too: an amount above the threshold is
+// paid only by consuming a matured, unexpired, never-cancelled proposal with
+// that exact recipient and amount.
+
+struct Rng(u64);
+impl Rng {
+    fn next(&mut self) -> u64 {
+        // xorshift64*
+        self.0 ^= self.0 >> 12;
+        self.0 ^= self.0 << 25;
+        self.0 ^= self.0 >> 27;
+        self.0.wrapping_mul(0x2545_F491_4F6C_DD1D)
+    }
+    fn below(&mut self, n: u64) -> u64 {
+        self.next() % n
+    }
+}
+
+#[derive(Clone, Debug)]
+struct ModelProposal {
+    id: u64,
+    to: usize,
+    amount: i128,
+    unlock: u32,
+    expiry: u32,
+}
+
+#[test]
+fn random_operations_match_the_model() {
+    const TIER_ABOVE: i128 = 1_500;
+    const TIER_DELAY: u32 = DELAY * 3;
+    // How often each outcome happened across all seeds: the test must reach
+    // every branch, not pass vacuously.
+    let mut seen = std::collections::BTreeMap::<&str, u32>::new();
+    for seed in 1..=40u64 {
+        let f = F::new();
+        let mut p = f.params();
+        p.tiers = vec![&f.e, DelayTier { above: TIER_ABOVE, delay_ledgers: TIER_DELAY }];
+        f.c.install(&p, &f.rule, &f.account);
+
+        let who = [f.shop.clone(), f.mallory.clone()];
+        let amounts = [THRESHOLD / 2, THRESHOLD, THRESHOLD + 1, BIG, TIER_ABOVE + 1];
+        let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+        let mut open: std::vec::Vec<ModelProposal> = std::vec::Vec::new();
+        let mut next_id = 0u64;
+        let mut frozen = false;
+        let mut big_paid = 0u32;
+        let mut big_consumed = 0u32;
+
+        for _ in 0..150 {
+            let now = f.now();
+            match rng.below(100) {
+                0..=29 => {
+                    let to = rng.below(2) as usize;
+                    let amount = amounts[rng.below(amounts.len() as u64) as usize];
+                    let got = f.c.try_propose(&f.account, &RULE_ID, &MuxedAddress::from(&who[to]), &amount, &f.memo());
+                    if !frozen && amount > THRESHOLD {
+                        open.retain(|m| m.expiry >= now); // the contract drops lapsed ones here
+                    }
+                    let want = if frozen {
+                        Err(VetoWindowError::Frozen)
+                    } else if amount <= THRESHOLD {
+                        Err(VetoWindowError::BelowThreshold)
+                    } else if open.len() as u32 >= MAX_OPEN_PROPOSALS {
+                        Err(VetoWindowError::TooManyOpenProposals)
+                    } else {
+                        let delay = if amount > TIER_ABOVE { TIER_DELAY } else { DELAY };
+                        open.push(ModelProposal { id: next_id, to, amount, unlock: now + delay, expiry: now + delay + EXPIRY });
+                        next_id += 1;
+                        Ok(next_id - 1)
+                    };
+                    match (got, want) {
+                        (Ok(Ok(a)), Ok(b)) => assert_eq!(a, b, "seed {seed}"),
+                        (Err(Ok(a)), Err(b)) => assert_eq!(a, err(b), "seed {seed}"),
+                        (g, w) => panic!("seed {seed}: propose got {g:?}, model {w:?}"),
+                    }
+                }
+                30..=59 => {
+                    let to = rng.below(2) as usize;
+                    let amount = amounts[rng.below(amounts.len() as u64) as usize];
+                    let got = f.pay(&who[to], amount);
+                    let want = if frozen {
+                        Err(VetoWindowError::Frozen)
+                    } else if amount <= THRESHOLD {
+                        Ok(())
+                    } else {
+                        let same: std::vec::Vec<usize> = (0..open.len())
+                            .filter(|&i| open[i].to == to && open[i].amount == amount)
+                            .collect();
+                        if let Some(&i) = same.iter().find(|&&i| now >= open[i].unlock && now <= open[i].expiry) {
+                            let m = open.remove(i);
+                            assert!(now >= m.unlock && now <= m.expiry);
+                            big_consumed += 1;
+                            Ok(())
+                        } else if same.iter().any(|&i| now < open[i].unlock) {
+                            Err(VetoWindowError::ProposalNotMatured)
+                        } else if !same.is_empty() {
+                            Err(VetoWindowError::ProposalExpired)
+                        } else {
+                            Err(VetoWindowError::NoMatchingProposal)
+                        }
+                    };
+                    if got.is_ok() && amount > THRESHOLD {
+                        big_paid += 1;
+                    }
+                    let label = match (&want, amount > THRESHOLD) {
+                        (Ok(()), true) => "large paid",
+                        (Ok(()), false) => "small paid",
+                        (Err(VetoWindowError::Frozen), _) => "frozen",
+                        (Err(VetoWindowError::ProposalNotMatured), _) => "not matured",
+                        (Err(VetoWindowError::ProposalExpired), _) => "expired",
+                        (Err(VetoWindowError::NoMatchingProposal), _) => "no match",
+                        _ => "other",
+                    };
+                    *seen.entry(label).or_default() += 1;
+                    assert_eq!(got, want.map_err(err), "seed {seed}: pay {amount} to #{to} at {now}");
+                }
+                60..=69 if !open.is_empty() => {
+                    let m = open.remove(rng.below(open.len() as u64) as usize);
+                    f.c.cancel(&f.account, &RULE_ID, &f.guardian, &m.id);
+                }
+                70..=74 if !open.is_empty() => {
+                    let i = rng.below(open.len() as u64) as usize;
+                    let got = f.c.try_approve(&f.account, &RULE_ID, &open[i].id);
+                    if now > open[i].expiry {
+                        assert_eq!(got, Err(Ok(err(VetoWindowError::ProposalExpired))), "seed {seed}");
+                    } else {
+                        assert!(got.is_ok(), "seed {seed}: approve {got:?}");
+                        open[i].unlock = open[i].unlock.min(now);
+                    }
+                }
+                75..=76 => {
+                    f.c.emergency_stop(&f.account, &RULE_ID, &f.guardian);
+                    open.clear();
+                    frozen = true;
+                }
+                77..=82 => {
+                    f.c.unfreeze(&f.account, &RULE_ID);
+                    frozen = false;
+                }
+                _ => f.advance(rng.below(DELAY as u64 * 2) as u32),
+            }
+            let on_chain: std::vec::Vec<u64> = f.c.get_pending(&f.account, &RULE_ID).iter().map(|p| p.id).collect();
+            for m in &open {
+                if m.expiry >= f.now() {
+                    assert!(on_chain.contains(&m.id), "seed {seed}: model has #{} open, contract doesn't", m.id);
+                }
+            }
+        }
+        assert_eq!(big_paid, big_consumed, "seed {seed}: a large payment ran without a proposal");
+    }
+    std::println!("random test outcomes: {seen:?}");
+    for label in ["large paid", "small paid", "frozen", "not matured", "expired", "no match"] {
+        assert!(seen.get(label).copied().unwrap_or(0) > 0, "never reached: {label}");
+    }
+}
+
+// ---------- Proposal reasons ----------
+
+#[test]
+fn proposal_keeps_the_agents_reason() {
+    let f = F::installed();
+    f.propose(&f.shop, BIG);
+    assert_eq!(f.c.get_pending(&f.account, &RULE_ID).get(0).unwrap().memo, f.memo());
+}
+
+#[test]
+fn proposal_reason_is_bounded() {
+    let f = F::installed();
+    let to = MuxedAddress::from(&f.shop);
+    let ok = String::from_str(&f.e, &"x".repeat(MAX_MEMO_LEN as usize));
+    let long = String::from_str(&f.e, &"x".repeat(MAX_MEMO_LEN as usize + 1));
+    f.c.propose(&f.account, &RULE_ID, &to, &BIG, &ok);
+    assert_eq!(
+        f.c.try_propose(&f.account, &RULE_ID, &to, &BIG, &long),
+        Err(Ok(err(VetoWindowError::MemoTooLong)))
+    );
 }
