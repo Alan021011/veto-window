@@ -151,6 +151,7 @@ See [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md). Unit tests are named after t
 - **Not audited.** Testnet only. Built in a few days for a hackathon.
 - **The guardian has to watch.** A veto only helps if someone sees the `Proposed` event in time. The demo cancels from a script; a real deployment needs a watcher with alerts, and a delay long enough for a human (hours, not the 1-minute demo delay).
 - The minimum delay in the contract (12 ledgers) is a floor for demos, not a recommendation.
+- `set_params` does not touch open proposals: they keep their unlock ledger, and a proposal made before the agent was replaced stays valid until it is vetoed, expires or the policy is reinstalled (uninstall clears all open proposals).
 - Changing parameters needs the owner's admin rule; if the owner key is lost, OpenZeppelin's account-level recovery applies, not this policy.
 - OpenZeppelin `stellar-accounts` v0.9.0-rc.2 is a release candidate.
 - Not done (future work): keyless agent accounts through NEAR Chain Signatures, AI/TEE review of proposals, a guardian dashboard.
