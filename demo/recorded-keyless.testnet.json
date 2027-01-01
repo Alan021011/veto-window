@@ -1,16 +1,21 @@
 {
   "network": "testnet",
-  "wasm_sha256": "03a9abaf9aea1a26fa1c98acaf48c7f0720fa95d81e613c120533aa39f9168c5",
-  "smart_account": "CDQ35B62NSHJV4DIFCELNTRLIBBVP7GFAGWXLEWUF5IB4COF2CY5F53E",
-  "policy": "CCORCDIVTCDGJO55X3O2PORPA5HX6RC556JAI4EPNXNSJU2HEW2BIXCI",
-  "rule": 2,
-  "add_rule_tx": "2628bdd2f8a5d1143cefc8035ed14aeae661744e5514f0c39d13fc549b0a6a8e",
+  "wasm_sha256": "d83e4e86ab228eb517700482a7ea24d3aeb85c9106be6fb87b78717a686de146",
+  "smart_account": "CDOQFM72GXRLLLHLCZPNF6QHGZVD7EPEXSVKAYOVQAP5OXTLE7IEODDF",
+  "policy": "CBCZJXEOLRJCODELMWLOVNO22WL2TBH5SNVFZS6TYZXT24TZES7LFVKZ",
+  "rule": 1,
+  "add_rule_tx": "7964bbf18a3a242b221b696e89c7e42846a0ffd37bc125bcd351c175ba8d787e",
+  "set_limits_tx": "60e90f8665fa5197d8e1654c172ff8d3077b14924223fe6f42b167d8422c8a74",
   "steps": [
     {
-      "rule": 2,
-      "signers": 0,
-      "policy": "CCORCDIVTCDGJO55X3O2PORPA5HX6RC556JAI4EPNXNSJU2HEW2BIXCI",
-      "add_rule_tx": "2628bdd2f8a5d1143cefc8035ed14aeae661744e5514f0c39d13fc549b0a6a8e"
+      "smart_account": "CDOQFM72GXRLLLHLCZPNF6QHGZVD7EPEXSVKAYOVQAP5OXTLE7IEODDF",
+      "policy": "CBCZJXEOLRJCODELMWLOVNO22WL2TBH5SNVFZS6TYZXT24TZES7LFVKZ",
+      "rule": 1,
+      "add_rule_tx": "7964bbf18a3a242b221b696e89c7e42846a0ffd37bc125bcd351c175ba8d787e",
+      "set_limits_tx": "60e90f8665fa5197d8e1654c172ff8d3077b14924223fe6f42b167d8422c8a74",
+      "rules": 2,
+      "keyless_rule_signers": 0,
+      "agent_key_on_rules": 0
     },
     {
       "step": "keeper sends 5 XLM with no signature, no proposal",
@@ -18,9 +23,19 @@
       "error_code": 4106
     },
     {
+      "step": "agent signs 5 XLM with its own key, on the keyless rule",
+      "outcome": "refused",
+      "error_code": 3016
+    },
+    {
+      "step": "agent signs 5 XLM with its own key, on the admin rule",
+      "outcome": "refused",
+      "error_code": 3002
+    },
+    {
       "step": "agent proposes 20 XLM",
       "outcome": "ok",
-      "tx": "c1fe878f998ae6acf083b0af5dc66a79c790b24ce4f5880c7c4c1438841648f5"
+      "tx": "ac2391461f24b6503d066760a126d4163c1e2bf72462c0b46412a8bf441a13d1"
     },
     {
       "step": "keeper executes it at once",
@@ -30,17 +45,32 @@
     {
       "step": "agent proposes 90 XLM (injected)",
       "outcome": "ok",
-      "tx": "45aa3b8e5c3419a2411e2939b241942d38ec264e9fdddc5b17e3e1a892f3c087"
+      "tx": "f2377c3750e721e96253783a0be8a8b3b6ab0d854ba86ecfd2e446f824d9f1d0"
     },
     {
       "step": "guardian vetoes it",
       "outcome": "ok",
-      "tx": "1993a6667270c93e01ae93339ef44438b067fd3b9d7efdc2a79cc8e55330a97a"
+      "tx": "e173e4a9ead0362dd574f778a21c56160143760c8f0fccff6f00e349ad35b5cf"
+    },
+    {
+      "step": "leaked agent key proposes 20 XLM to a stranger",
+      "outcome": "refused",
+      "error_code": 4116
+    },
+    {
+      "step": "agent proposes 85 XLM (nobody vetoes it)",
+      "outcome": "ok",
+      "tx": "3f5f12bca63327d271f8bd9c1b93862ebeb8dbea5dc42ae19fcfde311e2c1859"
+    },
+    {
+      "step": "keeper tries the vetoed 90 XLM",
+      "outcome": "refused",
+      "error_code": 4106
     },
     {
       "step": "keeper executes the 20 XLM payment",
       "outcome": "ok",
-      "tx": "3216b833078fe148ad266689fcf61b5a034986ea4bbb66d573d9ab929f0c8e1c"
+      "tx": "bd4823262e768b76fc2e1d1f5e896664e20bdd7f5f9fb895cc13d4ed7a36d863"
     },
     {
       "step": "keeper executes it again",
@@ -48,9 +78,9 @@
       "error_code": 4106
     },
     {
-      "step": "keeper tries the vetoed 90 XLM",
+      "step": "keeper tries the 85 XLM nobody vetoed (20 + 85 > 100 a day)",
       "outcome": "refused",
-      "error_code": 4106
+      "error_code": 4117
     }
   ]
 }

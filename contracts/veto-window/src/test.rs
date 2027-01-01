@@ -17,8 +17,8 @@ use soroban_sdk::{
 use stellar_accounts::smart_account::{ContextRule, ContextRuleType, Signer};
 
 use crate::{
-    storage::{self, VetoWindowStorageKey, MAX_GUARDIANS, MAX_MEMO_LEN, MAX_OPEN_PROPOSALS, MIN_DELAY_LEDGERS},
-    DelayTier, VetoWindow, VetoWindowAccountParams, VetoWindowClient, VetoWindowError,
+    storage::{self, VetoWindowStorageKey, MAX_GUARDIANS, MAX_MEMO_LEN, MAX_OPEN_PROPOSALS, MAX_RECIPIENTS, MAX_SPENDS, MAX_WINDOW_LEDGERS, MIN_DELAY_LEDGERS},
+    DelayTier, Limits, VetoWindow, VetoWindowAccountParams, VetoWindowClient, VetoWindowError,
 };
 
 #[contract]
@@ -29,6 +29,7 @@ const THRESHOLD: i128 = 100;
 const DELAY: u32 = 20;
 const EXPIRY: u32 = 50;
 const BIG: i128 = 1_000;
+const WINDOW: u32 = 500;
 
 struct F {
     e: Env,
@@ -1006,6 +1007,21 @@ fn frozen_flag_outlives_the_longest_proposal() {
 // ---------- keyless mode: a rule with no signers ----------
 
 impl F {
+    fn limits(&self) -> Limits {
+        Limits { max_per_window: 3 * BIG, window_ledgers: WINDOW, recipients: vec![&self.e, self.shop.clone()] }
+    }
+    /// Installed, with the limits a keyless rule needs.
+    fn keyless() -> Self {
+        let f = Self::installed();
+        f.c.set_limits(&f.account, &RULE_ID, &f.limits());
+        f
+    }
+    /// Proposes, waits and pays with nobody's signature.
+    fn propose_and_pay(&self, amount: i128) -> Result<(), Error> {
+        self.propose(&self.shop, amount);
+        self.advance(DELAY);
+        self.pay_keyless(&self.shop, amount)
+    }
     fn keyless_rule(&self) -> ContextRule {
         let mut r = self.rule.clone();
         r.signers = Vec::new(&self.e);
@@ -1025,26 +1041,27 @@ impl F {
 
 #[test]
 fn keyless_small_payment_is_refused() {
-    let f = F::installed();
+    let f = F::keyless();
     assert_eq!(f.pay_keyless(&f.shop, 1), Err(err(VetoWindowError::NotAllowed)));
     assert_eq!(f.pay_keyless(&f.shop, THRESHOLD), Err(err(VetoWindowError::NotAllowed)));
 }
 
 #[test]
 fn keyless_large_payment_needs_a_matured_proposal() {
-    let f = F::installed();
+    let f = F::keyless();
     assert_eq!(f.pay_keyless(&f.shop, BIG), Err(err(VetoWindowError::NoMatchingProposal)));
     f.propose(&f.shop, BIG);
     assert_eq!(f.pay_keyless(&f.shop, BIG), Err(err(VetoWindowError::ProposalNotMatured)));
     f.advance(DELAY);
-    assert_eq!(f.pay_keyless(&f.mallory, BIG), Err(err(VetoWindowError::NoMatchingProposal)));
+    assert_eq!(f.pay_keyless(&f.mallory, BIG), Err(err(VetoWindowError::RecipientNotAllowed)));
+    assert_eq!(f.pay_keyless(&f.shop, BIG + 1), Err(err(VetoWindowError::NoMatchingProposal)));
     assert_eq!(f.pay_keyless(&f.shop, BIG), Ok(()));
     assert_eq!(f.pay_keyless(&f.shop, BIG), Err(err(VetoWindowError::NoMatchingProposal)));
 }
 
 #[test]
 fn keyless_vetoed_or_frozen_never_executes() {
-    let f = F::installed();
+    let f = F::keyless();
     let id = f.propose(&f.shop, BIG);
     f.c.cancel(&f.account, &RULE_ID, &f.guardian, &id);
     f.advance(DELAY);
@@ -1065,4 +1082,147 @@ fn rule_with_signers_still_needs_one() {
     let ctx = f.transfer(&f.shop, BIG);
     let r = f.c.try_enforce(&ctx, &Vec::new(&f.e), &f.rule, &f.account);
     assert_eq!(r.err().unwrap().ok(), Some(err(VetoWindowError::NotAllowed)));
+}
+
+#[test]
+fn keyless_rule_without_limits_refuses_everything() {
+    let f = F::installed();
+    assert_eq!(f.propose_and_pay(BIG), Err(err(VetoWindowError::LimitsRequired)));
+    f.c.set_limits(&f.account, &RULE_ID, &f.limits());
+    assert_eq!(f.pay_keyless(&f.shop, BIG), Ok(()));
+}
+
+#[test]
+fn limits_cap_what_leaves_in_any_window() {
+    let f = F::keyless();
+    let first = f.now() + DELAY;
+    for _ in 0..3 {
+        assert_eq!(f.propose_and_pay(BIG), Ok(()));
+    }
+    // Nobody vetoed the fourth, and it still cannot leave.
+    assert_eq!(f.propose_and_pay(THRESHOLD + 1), Err(err(VetoWindowError::LimitExceeded)));
+    // Rolling: the first payment leaves the window exactly WINDOW ledgers later.
+    f.advance(first + WINDOW - 1 - f.now() - DELAY);
+    f.propose(&f.shop, BIG);
+    f.advance(DELAY);
+    assert_eq!(f.now(), first + WINDOW - 1);
+    assert_eq!(f.pay_keyless(&f.shop, BIG), Err(err(VetoWindowError::LimitExceeded)));
+    f.advance(1);
+    assert_eq!(f.pay_keyless(&f.shop, BIG), Ok(()));
+    assert_eq!(f.propose_and_pay(3 * BIG), Err(err(VetoWindowError::LimitExceeded)));
+}
+
+#[test]
+fn limits_refuse_unknown_recipients_and_oversized_proposals_early() {
+    let f = F::keyless();
+    let to = MuxedAddress::from(&f.mallory);
+    assert_eq!(
+        f.c.try_propose(&f.account, &RULE_ID, &to, &BIG, &f.memo()),
+        Err(Ok(err(VetoWindowError::RecipientNotAllowed)))
+    );
+    let to = MuxedAddress::from(&f.shop);
+    assert_eq!(
+        f.c.try_propose(&f.account, &RULE_ID, &to, &(3 * BIG + 1), &f.memo()),
+        Err(Ok(err(VetoWindowError::LimitExceeded)))
+    );
+}
+
+#[test]
+fn limits_changed_after_a_proposal_still_bind_it() {
+    let f = F::keyless();
+    let id = f.propose(&f.shop, BIG);
+    let mut l = f.limits();
+    l.recipients = vec![&f.e, f.mallory.clone()];
+    f.c.set_limits(&f.account, &RULE_ID, &l);
+    f.c.approve(&f.account, &RULE_ID, &id); // the fast track does not skip limits
+    assert_eq!(f.pay_keyless(&f.shop, BIG), Err(err(VetoWindowError::RecipientNotAllowed)));
+}
+
+#[test]
+fn resetting_limits_does_not_forget_what_was_spent() {
+    let f = F::keyless();
+    for _ in 0..3 {
+        assert_eq!(f.propose_and_pay(BIG), Ok(()));
+    }
+    f.c.set_limits(&f.account, &RULE_ID, &f.limits());
+    assert_eq!(f.propose_and_pay(BIG), Err(err(VetoWindowError::LimitExceeded)));
+    // Widening the window counts payments the old window had let go.
+    f.advance(WINDOW);
+    let mut l = f.limits();
+    l.window_ledgers = 10 * WINDOW;
+    f.c.set_limits(&f.account, &RULE_ID, &l);
+    assert_eq!(f.propose_and_pay(BIG), Err(err(VetoWindowError::LimitExceeded)));
+}
+
+#[test]
+fn limits_also_bind_small_payments_on_a_normal_rule() {
+    let f = F::keyless(); // limits set; paid below through the rule with a signer
+    assert_eq!(f.pay(&f.mallory, 1), Err(err(VetoWindowError::RecipientNotAllowed)));
+    for _ in 0..30 {
+        assert_eq!(f.pay(&f.shop, THRESHOLD), Ok(()));
+    }
+    assert_eq!(f.pay(&f.shop, 1), Err(err(VetoWindowError::LimitExceeded)));
+}
+
+#[test]
+fn limits_bound_the_number_of_payments_per_window() {
+    let f = F::keyless();
+    for _ in 0..MAX_SPENDS {
+        assert_eq!(f.pay(&f.shop, 1), Ok(()));
+    }
+    assert_eq!(f.pay(&f.shop, 1), Err(err(VetoWindowError::LimitExceeded)));
+    f.advance(WINDOW);
+    assert_eq!(f.pay(&f.shop, 1), Ok(()));
+}
+
+#[test]
+fn only_the_account_can_set_limits() {
+    let f = F::installed();
+    for who in [&f.agent, &f.guardian, &f.mallory] {
+        f.only_auth(who, "set_limits", (f.account.clone(), RULE_ID, f.limits()).into_val(&f.e));
+        assert_eq!(f.c.try_set_limits(&f.account, &RULE_ID, &f.limits()), Err(Ok(auth_error())));
+    }
+    f.only_auth(&f.account, "set_limits", (f.account.clone(), RULE_ID, f.limits()).into_val(&f.e));
+    f.c.set_limits(&f.account, &RULE_ID, &f.limits());
+    assert_eq!(f.c.get_limits(&f.account, &RULE_ID), Some(f.limits()));
+}
+
+#[test]
+fn limits_are_validated() {
+    let f = F::installed();
+    let bad = |change: &dyn Fn(&mut Limits)| {
+        let mut l = f.limits();
+        change(&mut l);
+        assert_eq!(
+            f.c.try_set_limits(&f.account, &RULE_ID, &l),
+            Err(Ok(err(VetoWindowError::InvalidParams)))
+        );
+    };
+    bad(&|l| l.max_per_window = 0);
+    bad(&|l| l.window_ledgers = 0);
+    bad(&|l| l.window_ledgers = MAX_WINDOW_LEDGERS + 1);
+    bad(&|l| l.recipients = Vec::new(&f.e));
+    bad(&|l| l.recipients.push_back(f.shop.clone()));
+    bad(&|l| {
+        for _ in 0..MAX_RECIPIENTS {
+            l.recipients.push_back(Address::generate(&f.e));
+        }
+    });
+}
+
+#[test]
+fn replacing_the_agent_deletes_its_open_proposals() {
+    let f = F::installed();
+    f.propose(&f.shop, BIG);
+    f.advance(DELAY);
+    let mut p = f.params();
+    p.agent = Address::generate(&f.e);
+    f.c.set_params(&f.account, &RULE_ID, &p);
+    assert_eq!(f.c.get_pending(&f.account, &RULE_ID).len(), 0);
+    assert_eq!(f.pay(&f.shop, BIG), Err(err(VetoWindowError::NoMatchingProposal)));
+    // Same agent, other parameters changed: proposals stay.
+    f.propose(&f.shop, BIG);
+    p.threshold = THRESHOLD + 1;
+    f.c.set_params(&f.account, &RULE_ID, &p);
+    assert_eq!(f.c.get_pending(&f.account, &RULE_ID).len(), 1);
 }

@@ -223,6 +223,9 @@
           <button data-preset="inject">Injected invoice, 90 XLM</button>
           <button data-preset="tier">Large transfer, 150 XLM</button>
         </div>
+        <h2 style="margin-top:22px">Leaked key drill</h2>
+        <p>A thief uses the agent's key to send 5 XLM to the shop, three times. The guardian then freezes the agent, and the next payment is refused. Real testnet payments, about a minute.</p>
+        <button class="btn" data-act="drill">Simulate a leaked key</button>
       </div>
 
       <div class="tool" data-for="guardian">
@@ -495,6 +498,8 @@ const REFUSAL = {
   4111: "That amount is under the limit: just pay it.",
   4113: "The agent is frozen. The owner has to unfreeze it first.",
   4114: "The reason is too long: 140 characters at most.",
+  4116: "That recipient isn't on this rule's own allowlist.",
+  4117: "That would go over this rule's own budget.",
 };
 async function act(path, body, btn, done) {
   btn.disabled = true;
@@ -531,6 +536,7 @@ document.addEventListener("click", async (e) => {
   if (b.dataset.act === "pay-stranger") act("/api/pay", { amount, to: "stranger" }, b, `Paid ${amount} XLM to someone new`);
   if (b.dataset.act === "propose") act("/api/propose", { amount, memo: $("memo").value }, b, `Proposed ${amount} XLM. It is on hold now`);
   if (b.dataset.act === "stop" && confirm("Freeze the agent? Every payment on hold is deleted and the agent can't pay until the owner unfreezes it.")) act("/api/stop", {}, b, "Agent frozen");
+  if (b.dataset.act === "drill") act("/api/drill", {}, b, "15 XLM left before the freeze, then the next payment was refused (#4113). The owner can now rotate the key and unfreeze");
   if (b.dataset.act === "unfreeze") act("/api/unfreeze", {}, b, "Agent unfrozen");
   if (b.dataset.approve) act("/api/approve", { id: b.dataset.approve }, b, `Payment ${b.dataset.approve} released`);
   if (b.dataset.exec) act("/api/pay", { amount: Number(BigInt(b.dataset.exec)) / 1e7 }, b, "Payment sent");
