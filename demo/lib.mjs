@@ -74,7 +74,7 @@ export const externalSigner = (verifier, kp) => enumVal("External", addr(verifie
  * and the credential carries `AuthPayload { context_rule_ids, signers }`.
  * The SDK computes `signature_payload` (for every credential version).
  */
-function signSmartAccountEntry(entry, { account, verifier, signer, ruleIds }, validUntil) {
+export function signSmartAccountEntry(entry, { account, verifier, signer, ruleIds }, validUntil) {
   const ids = vec(ruleIds.map(u32));
   return authorizeEntry(
     entry,
@@ -140,9 +140,10 @@ export async function view(source, contractId, method, args = []) {
  * Calls `contractId.method(args)` in a transaction paid by `source`.
  * - `smartAccount`: { account, verifier, signer, ruleIds } signs the smart account's auth.
  * - `signers`: G-account keypairs that sign their own auth entries.
+ * `dryRun` stops after the enforcing simulation: nothing is sent.
  * Throws `Refused` if the (enforcing) simulation fails: nothing is sent then.
  */
-export async function invoke(source, contractId, method, args, { smartAccount, signers = [] } = {}) {
+export async function invoke(source, contractId, method, args, { smartAccount, signers = [], dryRun = false } = {}) {
   const build = async (op) =>
     new TransactionBuilder(await server.getAccount(source.publicKey()), {
       fee: "10000000",
@@ -181,6 +182,7 @@ export async function invoke(source, contractId, method, args, { smartAccount, s
   const signed = await build(Operation.invokeHostFunction({ func, auth }));
   const sim2 = await server.simulateTransaction(signed);
   if (rpc.Api.isSimulationError(sim2)) throw new Refused(sim2.error, sim2);
+  if (dryRun) return { ok: true };
 
   // 4. Send and wait.
   const tx = rpc.assembleTransaction(signed, sim2).build();

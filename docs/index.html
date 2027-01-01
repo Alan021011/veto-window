@@ -33,7 +33,7 @@
   nav { display: flex; align-items: center; gap: 22px; padding: 22px 0; }
   .brand { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 19px; text-decoration: none; }
   nav .sp { flex: 1; }
-  nav a.l { text-decoration: none; color: var(--ink-2); font-size: 15px; }
+  nav a.l { white-space: nowrap; text-decoration: none; color: var(--ink-2); font-size: 15px; }
   nav a.l:hover { color: var(--ink); }
 
   /* hero: the veto moment itself */
@@ -134,6 +134,11 @@
     .stamp { opacity: 1; transform: rotate(-9deg); }
     .held .track i { width: 64%; }
   }
+  .parts { list-style: none; margin: 24px 0 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 0 36px; }
+  .parts a { display: block; height: 100%; padding: 14px 0; border-top: 1px solid var(--rule); color: var(--ink-2); text-decoration: none; }
+  .parts b { display: block; color: var(--ink); font-size: 18px; }
+  .parts a:hover b { text-decoration: underline; text-underline-offset: 4px; }
+  @media (max-width: 640px) { .parts { grid-template-columns: 1fr; } }
 </style>
 </head>
 <body>
@@ -145,9 +150,10 @@
     </a>
     <span class="sp"></span>
     <a class="l opt" href="#how">How it works</a>
+    <a class="l opt" href="#try">Features</a>
     <a class="l opt" href="#compare">Compare</a>
-    <a class="l opt" href="#proof">On-chain proof</a>
-    <a class="l opt" href="#keyless">Keyless mode</a>
+    <a class="l opt" href="#proof">Proof</a>
+    <a class="l opt" href="#keyless">Keyless</a>
     <a class="l opt" href="#build">Developers</a>
     <a class="l opt" href="https://github.com/Alan021011/veto-window">GitHub</a>
     <a class="btn primary small" href="try.html">Try it on testnet</a>
@@ -199,6 +205,22 @@
     <p style="margin-top:24px"><a class="btn primary" href="try.html">Try every row on testnet</a></p>
   </section>
 
+  <section id="try">
+    <p class="kicker">Try it yourself</p>
+    <h2>Each part runs in your browser, with real testnet payments.</h2>
+    <ul class="parts">
+      <li><a href="try.html#ai"><b>Connect a real AI</b><span>Give Claude Code, or any program that speaks MCP, a wallet with your limits and your veto.</span></a></li>
+      <li><a href="try.html#watcher"><b>Automatic watcher</b><span>Vetoes above an amount you set and freezes the agent after a burst of payments.</span></a></li>
+      <li><a href="try.html#phone"><b>Alerts on your phone</b><span>Every payment on hold, veto and freeze, through the ntfy app.</span></a></li>
+      <li><a href="try.html#attack"><b>Leaked key attack</b><span>A thief drains the account until the watcher freezes it. See how much was lost.</span></a></li>
+      <li><a href="try.html#x402"><b>Pay an API with x402</b><span>Cheap calls pass, expensive ones wait out the veto window.</span></a></li>
+      <li><a href="try.html#guardians"><b>Several guardians</b><span>Add up to five. Any one of them can veto alone.</span></a></li>
+      <li><a href="try.html#rules"><b>Your own rules</b><span>Change the limits, the waits and who can be paid.</span></a></li>
+      <li><a href="try.html#asset"><b>A second asset</b><span>Test dollars in the same account, with separate limits.</span></a></li>
+    </ul>
+    <p class="prose" style="margin-top:20px">The first time, you create a test wallet in about 30 seconds. Then you land on the part you picked.</p>
+  </section>
+
   <section id="keyless">
     <div class="keyless">
       <div>
@@ -228,7 +250,7 @@
       </div>
       <div class="prose">
         <p>A guardian can only <b>stop</b> payments, never make or speed one up, and holds no key on the account. The agent can only <b>propose</b>. Only the owner can release early, unfreeze or change the rules.</p>
-        <p>The same wallet pays APIs that answer <b>HTTP 402</b>: cheap calls pass, an expensive one waits out the veto window, an overpriced one is vetoed.</p>
+        <p>The same wallet pays APIs that answer <b>HTTP 402</b>, with the official x402 packages: cheap calls pass, an expensive one waits out the veto window, an overpriced one is vetoed.</p>
       </div>
     </div>
   </section>
@@ -268,9 +290,9 @@
     <h2>One policy on the agent's rule. The rest of your smart account stays as it is.</h2>
     <div class="cols2">
       <div class="prose">
-        <p><b>Try it first.</b> <a href="try.html">Create a test wallet</a> and play the agent, the guardian and the owner: pay, propose, veto, simulate a leaked key and replace it, pay for an API, and switch to keyless mode. Accepted actions are real testnet transactions on smart accounts that are yours.</p>
+        <p><b>Try it first.</b> <a href="try.html">Create a test wallet</a> and play the agent, the guardian and the owner: pay, propose, veto, attack it with a leaked key, pay for an API, change the rules, and switch to keyless mode. Accepted actions are real testnet transactions on smart accounts that are yours.</p>
         <p><b>Then add it to your account.</b> Any OpenZeppelin smart account on Stellar can carry Veto Window next to the policies it already has. On testnet you can point at the <a href="https://stellar.expert/explorer/testnet/contract/CDBNY44TIATJVEYZ62AOBENVMXVI3DRX3QAJLEKY7PB5Z45G22GABFOY">policy we deployed</a>.</p>
-        <p>The <a href="https://github.com/Alan021011/veto-window">repo</a> has the contract, its tests, the threat model, and scripts that deploy everything from scratch. The automatic watcher and its phone alerts run from there, on your machine.</p>
+        <p>The <a href="https://github.com/Alan021011/veto-window">repo</a> has the contract, its tests, the threat model, and scripts that deploy everything from scratch. It also has an MCP server for AI agents, an x402 client and seller, and the watcher, ready to run day and night on your machine.</p>
       </div>
       <pre>add_context_rule(
   CallContract(token), "agent", None,
@@ -290,11 +312,12 @@
     <h2>What it does not do yet.</h2>
     <ul class="limits">
       <li>Not audited. Testnet only.</li>
-      <li>A guardian has to watch. The watcher sends phone alerts, but it runs on your machine.</li>
+      <li>A guardian has to watch. The automatic watcher runs while its page is open, or on a machine of yours; we don't host one.</li>
+      <li>The stock x402 facilitator refuses payments from accounts whose policies emit events. Ours carries a small change that accepts them, so other sellers need it too.</li>
       <li>The burst rules live in the watcher, off chain: a leaked key can spend a little before the freeze, capped by the daily limit.</li>
       <li>The reason is written by the agent. It helps a human spot a mismatch; it proves nothing.</li>
-      <li>It guards one path: <code>transfer</code> of one token, on the rule it is installed on.</li>
-      <li>The example agents are scripted, with no LLM, so anyone can run them.</li>
+      <li>Each rule guards one path: <code>transfer</code> of one token. A second asset needs its own rule, and any other rule on the account is outside it.</li>
+      <li>The agent in the browser demo is you, or the AI you connect. Nothing on this page runs an LLM for you.</li>
     </ul>
   </section>
 </main>

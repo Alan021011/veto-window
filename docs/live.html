@@ -36,6 +36,8 @@
   .top { display: flex; align-items: center; gap: 16px; padding: 18px 0; flex-wrap: wrap; }
   .brand { font-weight: 600; font-size: 18px; letter-spacing: -.2px; display: flex; align-items: center; gap: 10px; }
   .brand svg { display: block; }
+  a.brand { color: inherit; text-decoration: none; min-height: 44px; border-radius: 8px; }
+  a.brand:hover { text-decoration: underline; text-underline-offset: 4px; }
   .net { color: var(--ink-2); font-size: 14px; }
   .top .spacer { flex: 1; }
   .money { display: flex; gap: 22px; font-size: 14px; color: var(--ink-2); }
@@ -191,20 +193,20 @@
 <body>
 <div class="wrap">
   <div class="top">
-    <div class="brand">
+    <a class="brand" href="./" aria-label="Veto Window, back to the website">
       <svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true"><rect x="2" y="2" width="22" height="22" rx="6" fill="none" stroke="#14213d" stroke-width="2.4"/><path d="M8 13.5l3.2 3.2L18.5 9" fill="none" stroke="#14213d" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
       Veto Window
-    </div>
+    </a>
     <span class="net">Stellar testnet, account <a id="acct" target="_blank" rel="noopener"></a></span>
     <span class="spacer"></span>
     <div class="money">
-      <span><b class="num" id="bal">…</b>XLM in the account</span>
-      <span><b class="num" id="shopbal">…</b>XLM the shop has</span>
+      <span><b class="num" id="bal">…</b><span class="unit">XLM</span> in the account</span>
+      <span><b class="num" id="shopbal">…</b><span class="unit">XLM</span> the shop has</span>
     </div>
   </div>
 
   <p class="offline" id="offline" role="status" hidden></p>
-  <p class="live"><b>Read-only live view</b> of the Veto Window demo account on Stellar testnet, read in your browser from the public RPC. No keys here and no buttons that move money: to pay, propose, veto or freeze, run <code>npm run panel</code> from the <a href="https://github.com/Alan021011/veto-window">repo</a>.</p>
+  <p class="live"><b>Read-only live view</b> of the Veto Window demo account on Stellar testnet, read in your browser from the public RPC. No keys here and no buttons that move money: to pay, propose, veto or freeze, <a href="try.html">try it with your own test wallet</a>.</p>
   <section class="state" id="state" aria-live="polite" aria-atomic="true">
     <div class="dot" aria-hidden="true"><svg id="stateicon" width="28" height="28" viewBox="0 0 28 28"></svg></div>
     <h1 id="headline">Checking the account…</h1>
@@ -234,9 +236,9 @@
     <div>
       <div class="tool" data-for="agent">
         <h2>Pay as the agent</h2>
-        <p>Up to <span class="thr"></span> XLM goes out at once. Larger amounts need a proposal with a reason.</p>
+        <p>Up to <span class="thr"></span> <span class="unit">XLM</span> goes out at once. Larger amounts need a proposal with a reason.</p>
         <div class="field">
-          <label class="amount">Amount (XLM)<input id="amt" type="number" inputmode="decimal" min="0" step="any" value="50" aria-describedby="amthint"></label>
+          <label class="amount"><span>Amount (<span class="unit">XLM</span>)</span><input id="amt" type="number" inputmode="decimal" min="0" step="any" value="50" aria-describedby="amthint"></label>
           <label class="why"><span>Reason the guardian will read <span class="count num" id="memocount"></span></span><input id="memo" type="text" aria-describedby="amthint" value="Invoice 1042, monthly hosting"></label>
         </div>
         <p class="hint" id="amthint" role="status"></p>
@@ -246,10 +248,10 @@
           <button class="btn quiet" data-act="pay-stranger">Pay someone new</button>
         </div>
         <div class="presets" aria-label="Try a scenario">
-          <button data-preset="small">Coffee, 4 XLM</button>
-          <button data-preset="invoice">Hosting invoice, 35 XLM</button>
-          <button data-preset="inject">Injected invoice, 90 XLM</button>
-          <button data-preset="tier">Large transfer, 150 XLM</button>
+          <button data-preset="small">Coffee, 4 <span class="unit">XLM</span></button>
+          <button data-preset="invoice">Hosting invoice, 35 <span class="unit">XLM</span></button>
+          <button data-preset="inject">Injected invoice, 90 <span class="unit">XLM</span></button>
+          <button data-preset="tier">Large transfer, 150 <span class="unit">XLM</span></button>
         </div>
         <h2 style="margin-top:22px">Leaked key drill</h2>
         <p>A thief uses the agent's key to send 5 XLM to the shop, three times. The guardian then freezes the agent, and the next payment is refused. Real testnet payments, about a minute.</p>
@@ -353,6 +355,7 @@ const xlm = (s) => (Number(BigInt(s)) / 1e7).toLocaleString(undefined, { maximum
 const short = (a) => String(a).slice(0, 5) + "…" + String(a).slice(-4);
 const esc = (t) => String(t ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 const SEC_PER_LEDGER = 5;
+const unit = () => S?.unit ?? "XLM";
 const ICON = {
   go: '<path d="M7 14.5l4.5 4.5L21 9.5" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>',
   hold: '<circle cx="14" cy="14" r="8" fill="none" stroke="#fff" stroke-width="2.6"/><path d="M14 9.5V14l3 2" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/>',
@@ -419,7 +422,7 @@ function syncForm() {
   if (badAmount) hint = "Enter an amount above 0.";
   else if (badMemo) hint = `The reason is ${size - 140} bytes too long. Accents and emoji count for more than one.`;
   else if (S?.frozen) hint = "The agent is frozen, so the contract will refuse this until the owner unfreezes it.";
-  else if (S && a > Number(S.balance) / 1e7) hint = `The account only holds ${xlm(S.balance)} XLM, so this would fail.`;
+  else if (S && a > Number(S.balance) / 1e7) hint = `The account only holds ${xlm(S.balance)} ${unit()}, so this would fail.`;
   else if (S && large) {
     const c = S.config, tier = c.tiers.filter((t) => a > Number(t.above) / 1e7).map((t) => t.delay_ledgers);
     hint = `Has to be proposed first. It will wait about ${span(Math.max(c.delay_ledgers, ...tier))}.`;
@@ -483,9 +486,10 @@ async function refresh() {
   $("acct").href = `${S.explorer}/contract/${S.contracts.smart_account}`;
   $("bal").textContent = xlm(S.balance);
   $("shopbal").textContent = xlm(S.shopBalance);
+  document.querySelectorAll(".unit").forEach((e) => { if (e.textContent !== unit()) e.textContent = unit(); });
   document.querySelectorAll(".thr").forEach((e) => (e.textContent = xlm(c.threshold)));
-  $("how1").textContent = `(up to ${xlm(c.threshold)} XLM, still inside the daily limit).`;
-  $("how2").textContent = `for about ${span(c.delay_ledgers)}${c.tiers.length ? `, longer above ${xlm(c.tiers[0].above)} XLM` : ""}.`;
+  $("how1").textContent = `(up to ${xlm(c.threshold)} ${unit()}, still inside the daily limit).`;
+  $("how2").textContent = `for about ${span(c.delay_ledgers)}${c.tiers.length ? `, longer above ${xlm(c.tiers[0].above)} ${unit()}` : ""}.`;
 
   const open = S.pending.filter((p) => S.ledger <= p.expiry_ledger);
   const st = $("state");
@@ -503,13 +507,13 @@ async function refresh() {
     st.className = "state hold" + (st.classList.contains("changed") ? " changed" : "");
     $("stateicon").innerHTML = ICON.hold;
     const total = open.reduce((s, p) => s + BigInt(p.amount), 0n);
-    setText("headline", `${open.length === 1 ? "One payment" : open.length + " payments"} on hold, ${xlm(total)} XLM`);
+    setText("headline", `${open.length === 1 ? "One payment" : open.length + " payments"} on hold, ${xlm(total)} ${unit()}`);
     setText("subline", "Read the reason before the timer ends. Any guardian can veto; if nobody does, the payment can be sent once.");
   } else {
     st.className = "state" + (st.classList.contains("changed") ? " changed" : "");
     $("stateicon").innerHTML = ICON.go;
     setText("headline", "Protected. Nothing is waiting.");
-    setText("subline", `The agent pays up to ${xlm(c.threshold)} XLM on its own. Anything larger will show up here first, with its reason and a timer. This covers XLM transfers on the agent's rule.`);
+    setText("subline", `The agent pays up to ${xlm(c.threshold)} ${unit()} on its own. Anything larger will show up here first, with its reason and a timer. This covers ${unit()} transfers on the agent's rule.`);
   }
 
   document.title = S.frozen ? `Frozen · ${PAGE_TITLE}` : open.length ? `(${open.length}) on hold · ${PAGE_TITLE}` : PAGE_TITLE;
@@ -521,9 +525,9 @@ async function refresh() {
     ? `<p>A guardian froze the agent. Rotate the agent key first if it leaked, then lift the freeze.</p><button class="btn go" data-act="unfreeze">Unfreeze the agent</button>`
     : `<p>Release a payment you have checked from its card under “On hold”. The rules for this agent:</p>`);
   setHtml("rules", `
-    <li>Up to ${xlm(c.threshold)} XLM: paid at once.</li>
+    <li>Up to ${xlm(c.threshold)} ${unit()}: paid at once.</li>
     <li>Larger: waits about ${span(c.delay_ledgers)} (${c.delay_ledgers} ledgers).</li>
-    ${c.tiers.map((t) => `<li>Above ${xlm(t.above)} XLM: waits about ${span(t.delay_ledgers)} (${t.delay_ledgers} ledgers).</li>`).join("")}
+    ${c.tiers.map((t) => `<li>Above ${xlm(t.above)} ${unit()}: waits about ${span(t.delay_ledgers)} (${t.delay_ledgers} ledgers).</li>`).join("")}
     <li>${c.guardians.length} guardian${c.guardians.length > 1 ? "s" : ""}: ${c.guardians.map(short).join(", ")}.</li>
     <li>A released payment stays valid about ${span(c.expiry_ledgers)}, once, for that recipient and amount.</li>`);
 
@@ -571,7 +575,7 @@ function renderPending() {
         shownCards.add(String(p.id));
         return `<article class="held ${fresh ? "new" : ""} ${ready ? "ready" : ""} ${expired ? "expired" : ""} ${vetoedNow.has(String(p.id)) ? "vetoed" : ""}" data-row="${p.id}">
           <div class="countdown"><span class="big" data-left>${expired ? "Expired" : ready ? "Ready" : ""}</span><span data-leftlabel>${expired ? "can't be paid" : ready ? "no veto came" : "seconds to veto"}</span></div>
-          <div class="what"><span class="num">${xlm(p.amount)} XLM</span> <span class="to">to ${who(p.to)}</span></div>
+          <div class="what"><span class="num">${xlm(p.amount)} ${unit()}</span> <span class="to">to ${who(p.to)}</span></div>
           <div class="reason ${p.memo ? "" : "none"}">${p.memo ? "“" + esc(p.memo) + "”" : "No reason given"}</div>
           <div class="meta">Payment ${p.id}. ${expired ? `Expired about ${clock(p.expiry_ledger)}` : `${ready ? "Released" : "Releases"} about ${clock(p.unlock_ledger)}, expires about ${clock(p.expiry_ledger)}`}</div>
           <div class="track"><i data-track></i></div>
@@ -605,10 +609,10 @@ const storySeen = new Set();
 function sentence(ev) {
   const d = ev.data ?? {};
   switch (ev.name) {
-    case "proposed": return ["hold", `The agent asked to pay <b>${xlm(d.amount)} XLM</b> to ${who(d.to)}: <q>${esc(d.memo) || "no reason"}</q>. On hold.`];
+    case "proposed": return ["hold", `The agent asked to pay <b>${xlm(d.amount)} ${unit()}</b> to ${who(d.to)}: <q>${esc(d.memo) || "no reason"}</q>. On hold.`];
     case "cancelled": return ["veto", `Guardian ${short(d.guardian)} <b>vetoed</b> payment ${d.id}. It can never be paid.`];
-    case "executed": return ["go", `Payment ${d.id} of <b>${xlm(d.amount)} XLM</b> went out after its wait.`];
-    case "small_payment_allowed": return ["go", `The agent paid ${xlm(d.amount)} XLM to ${who(d.to)}, under the limit.`];
+    case "executed": return ["go", `Payment ${d.id} of <b>${xlm(d.amount)} ${unit()}</b> went out after its wait.`];
+    case "small_payment_allowed": return ["go", `The agent paid ${xlm(d.amount)} ${unit()} to ${who(d.to)}, under the limit.`];
     case "approved_early": return ["go", `The owner released payment ${d.id} early.`];
     case "emergency_stop": return ["veto", `Guardian ${short(d.guardian)} <b>froze the agent</b> and deleted ${d.cancelled} payment${d.cancelled === 1 ? "" : "s"} on hold.`];
     case "unfrozen": return ["go", `The owner unfroze the agent.`];
@@ -647,7 +651,7 @@ function renderHistory() {
     const d = f.data ?? {}, [cls, label] = EVENT_LABEL[f.name] ?? ["", f.name];
     const by = d.guardian ? short(d.guardian) : f.name === "proposed" || f.name === "small_payment_allowed" ? "agent" : ["approved_early", "unfrozen", "veto_window_params_updated", "limits_set"].includes(f.name) ? "owner" : "";
     return `<tr><td class="num">${f.ledger.toLocaleString()}</td><td class="${cls}">${label}</td><td>${d.id ?? ""}</td>
-      <td class="num">${d.amount !== undefined ? xlm(d.amount) + " XLM" : d.cancelled !== undefined ? d.cancelled + " deleted" : ""}</td>
+      <td class="num">${d.amount !== undefined ? xlm(d.amount) + " " + unit() : d.cancelled !== undefined ? d.cancelled + " deleted" : ""}</td>
       <td class="r">${esc(d.memo)}</td><td>${by}</td><td><a target="_blank" rel="noopener" href="${S.explorer}/tx/${f.tx}">${f.tx.slice(0, 10)}…</a></td></tr>`;
   }).join("") || `<tr><td colspan="7">No events yet.</td></tr>`;
 }
@@ -706,9 +710,9 @@ document.addEventListener("click", async (e) => {
     return syncForm();
   }
   const amount = Number($("amt").value);
-  if (b.dataset.act === "pay") act("/api/pay", { amount }, b, `Paid ${amount} XLM to the shop`);
-  if (b.dataset.act === "pay-stranger") act("/api/pay", { amount, to: "stranger" }, b, `Paid ${amount} XLM to someone new`);
-  if (b.dataset.act === "propose") act("/api/propose", { amount, memo: $("memo").value }, b, `Proposed ${amount} XLM. It is on hold now`);
+  if (b.dataset.act === "pay") act("/api/pay", { amount }, b, `Paid ${amount} ${unit()} to the shop`);
+  if (b.dataset.act === "pay-stranger") act("/api/pay", { amount, to: "stranger" }, b, `Paid ${amount} ${unit()} to someone new`);
+  if (b.dataset.act === "propose") act("/api/propose", { amount, memo: $("memo").value }, b, `Proposed ${amount} ${unit()}. It is on hold now`);
   if (b.dataset.act === "stop" && confirm("Freeze the agent? Every payment on hold is deleted and the agent can't pay until the owner unfreezes it.")) act("/api/stop", {}, b, "Agent frozen");
   if (b.dataset.act === "drill") act("/api/drill", {}, b, "15 XLM left before the freeze, then the next payment was refused (#4113). The owner can now rotate the key and unfreeze");
   if (b.dataset.act === "unfreeze") act("/api/unfreeze", {}, b, "Agent unfrozen");

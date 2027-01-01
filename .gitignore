@@ -11,3 +11,7 @@ demo/last-paid-api.json
 **/test_snapshots/
 demo/last-keyless.json
 demo/.keyless.json
+demo/last-x402.json
+demo/last-llm.json
+veto-window-agent.json
+veto-window-guardian.json

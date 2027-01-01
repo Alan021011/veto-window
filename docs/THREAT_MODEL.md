@@ -75,11 +75,14 @@ v0.5 adds keyless rules with their own budget and allowlist (T21 to T23), delete
 | T25 | The owner tightens the budget or the allowlist, and a proposal made under the old ones is still open | `set_limits` deletes every open proposal; what was already spent still counts | yes (`changing_the_limits_deletes_open_proposals`, `resetting_limits_does_not_forget_what_was_spent`) |
 | T19 | The agent key leaks and the attacker drains the account with many small payments, or queues large ones faster than guardians can veto | `emergency_stop`: any guardian deletes every open proposal and freezes the rule, so even payments under the threshold are refused; only the account (admin rule) can `unfreeze`. Someone must trigger it: `watch.mjs` does so automatically on a burst of proposals or of small payments (off chain), and the owner then rotates the key on both the smart-account rule and Veto Window (`npm run attack` shows it on testnet). Payments made before the freeze are not undone; `spending_limit` caps them | yes (contract); drill on testnet |
 | T20 | A malicious or careless guardian abuses its power | a guardian can only stop payments (veto, emergency stop), never make, speed up or redirect one; the worst it can do is freeze the agent, which the owner undoes with `unfreeze` and fixes by replacing the guardian with `set_params` | yes (by design) |
+| T26 | The agent has one rule per asset, and only one of them is frozen | `emergency_stop` acts per rule, so the tools freeze every rule of the agent, the attacked one first. A guardian that calls the contract by hand must do the same | testnet (Try page, two assets) |
+| T27 | An x402 facilitator that tolerates policy events accepts a payment that hides something | `PolicyAwareFacilitator` ignores only events emitted by a fixed list of policy contracts; the `transfer` event, its amount, its recipient and every other check of the official package stay | testnet (`npm run x402`) |
+| T28 | An LLM with the payment tools is talked into a bad payment | the tools have no more power than the agent's key: limits, allowlist, wait and veto apply; no tool can veto, release or change rules, and the model never sees the key | testnet (MCP tools) |
 
 ## Out of scope (stated in the README)
 
 - Not audited; testnet only.
-- The guardian must actually watch the events. In this version a local script (`watch.mjs`) watches; it is not an always-on service.
+- The guardian must actually watch the events. A local script (`watch.mjs`) or an open Try page watches; neither is an always-on service.
 - Storage lifetime: the config, the open-proposal index and the frozen flag are kept alive past the longest possible proposal (max delay + max expiry); tested in `longest_proposal_outlives_nothing_it_depends_on` and `frozen_flag_outlives_the_longest_proposal`.
 - No AI or TEE judging.
 - Keyless mode removes the agent's power to pay, not the owner's: the admin key still controls the account.

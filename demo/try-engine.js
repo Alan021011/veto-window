@@ -21,15 +21,25 @@ const rpcServer = new SDK.rpc.Server(CFG.rpc);
 let C = CFG.contracts;
 const { xdr } = SDK;
 
-let W = null; // { account?, rule?, since?, secrets, contracts, keyless?: { account, rule, since } }
-let K = null; // { owner, agent, guardian, guardian2?, shop, old? } keypairs
-let guardianName = "guardian"; // which of the two guardians signs
+let W = null; // { account?, rule?, since?, secrets, contracts, usd?: { rule, since, token }, keyless?: { account, rule, since }, off?: [guardian names] }
+let K = null; // { owner, agent, guardian, guardian2?..., shop, old?, next? } keypairs
+let guardianName = "guardian"; // which guardian signs
 let mode = "normal";
 const keylessPolicy = () => C.keyless_policy ?? C.veto_window_policy;
-/** The account on screen: { account, rule, since, policy, keyless }. */
-const here = (m = mode) => (m === "keyless"
-  ? { ...W.keyless, policy: keylessPolicy(), keyless: true }
-  : { account: W.account, rule: W.rule, since: W.since, policy: C.veto_window_policy, keyless: false });
+/**
+ * What is on screen: { account, rule, since, policy, token, unit, keyless }.
+ * "normal" and "usd" are two rules of one smart account, one per asset.
+ */
+const here = (m = mode) => ({
+  policy: C.veto_window_policy, token: C.token_native_xlm_sac, unit: "XLM", keyless: false,
+  ...(m === "keyless" ? { ...W.keyless, policy: keylessPolicy(), keyless: true }
+    : m === "usd" ? { account: W.account, ...W.usd, unit: USD }
+      : { account: W.account, rule: W.rule, since: W.since }),
+});
+const USD = "TUSD";
+/** The agent's rules on the normal account, one per asset. */
+const agentRules = () => [W.rule && here("normal"), W.usd && here("usd")].filter(Boolean);
+const allRules = () => [...agentRules(), ...(W.keyless ? [here("keyless")] : [])];
 const save = () => localStorage.setItem(TRY_STORE, JSON.stringify({ ...W, contracts: C, secrets: Object.fromEntries(Object.entries(K).map(([n, k]) => [n, k.secret()])) }));
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -80,7 +90,7 @@ async function sendAndWait(tx, source = K.owner) {
   for (let i = 0; i < 60; i++) {
     const res = await rpcServer.getTransaction(sent.hash);
     if (res.status === "SUCCESS") return { hash: sent.hash, ledger: res.ledger, result: res.returnValue ? SDK.scValToNative(res.returnValue) : null };
-    if (res.status === "FAILED") throw new Error(`transaction ${sent.hash} failed`);
+    if (res.status === "FAILED") throw Object.assign(new Error("the rules or the account changed while the payment was on its way, and Stellar stopped it"), { tx: sent.hash });
     await wait(1200);
   }
   throw new Error(`transaction ${sent.hash} was not confirmed in time`);
@@ -105,7 +115,7 @@ function credentialAddress(entry) {
   return SDK.Address.fromScAddress(inner.address).toString();
 }
 /** `as`: { account, signer, rule } authorizes for a smart account; `signers` sign for themselves. */
-async function invoke(contract, method, args, { as, signers = [], source = K.owner } = {}) {
+async function invoke(contract, method, args, { as, signers = [], source = K.owner, dryRun = false } = {}) {
   const draft = await build(source, new SDK.Contract(contract).call(method, ...args));
   const sim1 = await rpcServer.simulateTransaction(draft);
   if (SDK.rpc.Api.isSimulationError(sim1)) throw new Refused(sim1.error, sim1);
@@ -123,14 +133,16 @@ async function invoke(contract, method, args, { as, signers = [], source = K.own
   // The enforcing simulation runs every policy: a refusal shows up here.
   const sim2 = await rpcServer.simulateTransaction(signed);
   if (SDK.rpc.Api.isSimulationError(sim2)) throw new Refused(sim2.error, sim2);
+  if (dryRun) return null;
   return sendAndWait(SDK.rpc.assembleTransaction(signed, sim2).build(), source);
 }
-async function readView(contract, method, args) {
+const readView = async (...call) => SDK.scValToNative(await readRaw(...call));
+async function readRaw(contract, method, args) {
   const tx = new SDK.TransactionBuilder(new SDK.Account(K.owner.publicKey(), "0"), { fee: "100", networkPassphrase: PASSPHRASE })
     .addOperation(new SDK.Contract(contract).call(method, ...args)).setTimeout(30).build();
   const sim = await rpcServer.simulateTransaction(tx);
   if (SDK.rpc.Api.isSimulationError(sim)) throw new Error(sim.error);
-  return SDK.scValToNative(sim.result.retval);
+  return sim.result.retval;
 }
 
 // ---------- create the visitor's wallet ----------
@@ -149,8 +161,9 @@ async function ensureKeys() {
   W = {};
   C = CFG.contracts;
 }
-/** Wallets made before the second guardian existed have only one. */
-const guardianNames = () => ["guardian", "guardian2"].filter((n) => K?.[n]);
+const MAX_GUARDIANS = 5; // the contract's limit
+/** Active guardians. Keys of removed ones are kept: they may be a payee. */
+const guardianNames = () => Object.keys(K ?? {}).filter((n) => /^guardian\d?$/.test(n) && !W?.off?.includes(n)).sort();
 const guardianKeys = () => guardianNames().map((n) => K[n].publicKey());
 
 /** The normal account: small payments at once, larger ones after a wait. */
@@ -162,7 +175,14 @@ async function createWallet(onStep) {
   const { account, since } = await deployAccount(CFG.funding);
 
   onStep(2);
-  const added = await addAgentRule(account, [externalSigner(K.agent)], [
+  const added = await addAgentRule(account, [externalSigner(K.agent)], agentPolicies());
+  Object.assign(W, { account, rule: added.result.id, since });
+  save();
+}
+/** What an agent rule carries: a daily limit, an allowlist and Veto Window. */
+const agentPolicies = () => {
+  const P = CFG.params;
+  return [
     [C.spending_limit_policy, struct({ period_ledgers: u32(P.periodLedgers), spending_limit: i128(stroops(P.spendingLimit)) })],
     [C.recipient_guard_policy, struct({ recipients: vec([addr(K.shop.publicKey())]) })],
     [C.veto_window_policy, vetoParams({
@@ -173,10 +193,32 @@ async function createWallet(onStep) {
       expiry_ledgers: P.expiryLedgers,
       tiers: [{ above: stroops(P.tierAbove), delay_ledgers: P.tierDelayLedgers }],
     })],
-  ]);
-  Object.assign(W, { account, rule: added.result.id, since });
+  ];
+};
+/**
+ * A second asset on the same account: test dollars issued by the visitor's own
+ * owner key, and a second agent rule for that token with its own limits.
+ */
+const createUsd = (onStep) => queued(async () => {
+  onStep(0);
+  const asset = new SDK.Asset(USD, K.owner.publicKey());
+  const token = asset.contractId(PASSPHRASE);
+  const trust = await build(K.owner, SDK.Operation.changeTrust({ asset, source: K.shop.publicKey() }));
+  trust.sign(K.shop);
+  await sendAndWait(trust);
+  try {
+    await readView(token, "decimals", []); // already deployed by an earlier try
+  } catch {
+    await ownerOp(SDK.Operation.createStellarAssetContract({ asset }));
+  }
+  if (BigInt(await readView(token, "balance", [addr(W.account)]).catch(() => 0)) === 0n) {
+    await ownerOp(new SDK.Contract(token).call("mint", addr(W.account), i128(stroops(CFG.funding))));
+  }
+  onStep(1);
+  const added = await addAgentRule(W.account, [externalSigner(K.agent)], agentPolicies(), token);
+  W.usd = { rule: added.result.id, since: added.ledger, token };
   save();
-}
+});
 /** A new OpenZeppelin smart account, owned by the visitor's owner key. */
 async function deployAccount(funding) {
   const deployed = await ownerOp(SDK.Operation.createCustomContract({
@@ -197,8 +239,8 @@ const vetoParams = (p) => struct({
   threshold: i128(p.threshold),
   tiers: vec(p.tiers.map((t) => struct({ above: i128(t.above), delay_ledgers: u32(t.delay_ledgers) }))),
 });
-const addAgentRule = (account, signers, policies) => invoke(account, "add_context_rule", [
-  enumVal("CallContract", addr(C.token_native_xlm_sac)), str("agent"), xdr.ScVal.scvVoid(), vec(signers), contractMap(policies),
+const addAgentRule = (account, signers, policies, token = C.token_native_xlm_sac) => invoke(account, "add_context_rule", [
+  enumVal("CallContract", addr(token)), str("agent"), xdr.ScVal.scvVoid(), vec(signers), contractMap(policies),
 ], { as: { account, signer: K.owner, rule: 0 } });
 
 /** The keyless account: an admin rule and a payment rule with no signers, nothing else. */
@@ -232,7 +274,7 @@ function loadWallet() {
 }
 
 // ---------- the panel's API, answered locally ----------
-const feeds = { normal: { items: [], seen: new Set(), cursor: null }, keyless: { items: [], seen: new Set(), cursor: null } };
+const feeds = Object.fromEntries(["normal", "usd", "keyless"].map((m) => [m, { items: [], seen: new Set(), cursor: null }]));
 async function pollEvents(at, feed, latest) {
   const filters = [{ type: "contract", contractIds: [at.policy] }];
   if (feed.cursor === null) feed.cursor = Math.max(at.since, latest - 17280);
@@ -241,7 +283,7 @@ async function pollEvents(at, feed, latest) {
     for (const ev of page.events) {
       if (feed.seen.has(ev.id)) continue;
       feed.seen.add(ev.id);
-      if (!ev.topic[1] || SDK.scValToNative(ev.topic[1]) !== at.account) continue;
+      if (!ev.topic[1] || SDK.scValToNative(ev.topic[1]) !== at.account || SDK.scValToNative(ev.topic[2]) !== at.rule) continue;
       feed.items.push({ id: ev.id, ledger: ev.ledger, at: ev.ledgerClosedAt, name: SDK.scValToNative(ev.topic[0]), data: plain(SDK.scValToNative(ev.value)), tx: ev.txHash });
     }
     const reached = Number(BigInt(String(page.cursor).split("-")[0]) >> 32n);
@@ -253,22 +295,24 @@ async function pollEvents(at, feed, latest) {
 }
 async function tryState() {
   const m = mode;
-  if (m === "keyless" ? !W?.keyless : !W?.rule) throw new Error("no wallet yet");
+  if (!(m === "normal" ? W?.rule : W?.[m])) throw new Error("no wallet yet");
   const at = here(m), feed = feeds[m];
   const on = [addr(at.account), u32(at.rule)];
   const latest = (await rpcServer.getLatestLedger()).sequence;
-  const [pending, config, balance, shopBalance, frozen, rule, limits] = await Promise.all([
+  const [pending, config, balance, shopBalance, frozen, rule, limits, daily, recipients] = await Promise.all([
     readView(at.policy, "get_pending", on),
     readView(at.policy, "get_config", on),
-    readView(C.token_native_xlm_sac, "balance", [addr(at.account)]),
-    readView(C.token_native_xlm_sac, "balance", [addr(K.shop.publicKey())]),
+    readView(at.token, "balance", [addr(at.account)]),
+    readView(at.token, "balance", [addr(K.shop.publicKey())]),
     readView(at.policy, "is_frozen", on),
     readView(at.account, "get_context_rule", [u32(at.rule)]),
-    m === "keyless" ? readView(at.policy, "get_limits", on) : null,
+    at.keyless ? readView(at.policy, "get_limits", on) : null,
+    at.keyless ? null : readView(C.spending_limit_policy, "get_spending_limit_data", [u32(at.rule), addr(at.account)]),
+    at.keyless ? null : readView(C.recipient_guard_policy, "get_recipients", [u32(at.rule), addr(at.account)]),
     pollEvents(at, feed, latest),
   ]);
   if (m !== mode) throw new Error("the other account is on screen now");
-  return plain({ mode: m, ledger: latest, pending, config, balance, shopBalance, frozen, limits, signers: rule.signers.length,
+  return plain({ mode: m, ledger: latest, pending, config, balance, shopBalance, frozen, limits, daily: daily?.spending_limit, recipients, unit: at.unit, stranger: K.guardian.publicKey(), signers: rule.signers.length,
     feed: feed.items.slice(0, 200), contracts: { ...C, veto_window_policy: at.policy, smart_account: at.account }, explorer: CFG.explorer, shop: K.shop.publicKey(), rule: at.rule });
 }
 
@@ -283,7 +327,7 @@ async function run(label, fn) {
 }
 const ruleArgs = (at) => [addr(at.account), u32(at.rule)];
 const asOwner = (at) => ({ as: { account: at.account, signer: K.owner, rule: 0 } });
-const transfer = (at, to, amount, opts) => invoke(C.token_native_xlm_sac, "transfer",
+const transfer = (at, to, amount, opts) => invoke(at.token, "transfer",
   [addr(at.account), addr(to.publicKey()), i128(stroops(amount))], opts);
 const signedBy = (at, signer) => ({ as: { account: at.account, signer, rule: at.rule } });
 // Keyless: sent by the shop, which holds no key on the account, with no signature for it.
@@ -301,53 +345,100 @@ function fitMemo(text) {
 const propose = (at, to, amount, memo) => invoke(at.policy, "propose",
   [...ruleArgs(at), addr(to.publicKey()), i128(stroops(amount)), str(fitMemo(memo))], { signers: [K.agent] });
 
+const freezeRule = (r, name, source = K.owner) => invoke(r.policy, "emergency_stop",
+  [...ruleArgs(r), addr(K[name].publicKey())], { signers: [K[name]], source });
+/** Runs `change` on every rule of the agent whose frozen state is `frozen`. */
+async function eachRule(at, frozen, change) {
+  let last = null;
+  for (const r of at.keyless ? [at] : agentRules()) {
+    if (await readView(r.policy, "is_frozen", ruleArgs(r)) === frozen) last = await change(r);
+  }
+  if (!last) throw new Error(frozen ? "the agent is not frozen" : "the agent is already frozen");
+  return last;
+}
+async function changeParams(r, change) {
+  const c = await readView(r.policy, "get_config", ruleArgs(r));
+  return invoke(r.policy, "set_params", [...ruleArgs(r), vetoParams({ ...c, ...change })], asOwner(r));
+}
+async function setGuardians(names) {
+  let last = null;
+  for (const r of allRules()) last = await changeParams(r, { guardians: names.map((n) => K[n].publicKey()) });
+  W.off = Object.keys(K).filter((n) => /^guardian\d?$/.test(n) && !names.includes(n));
+  if (!names.includes(guardianName)) guardianName = names[0];
+  save();
+  return last;
+}
+
 const tryActions = {
-  pay: (at, { amount, to }) => run(`Payment of ${amount} XLM`, () => transfer(at, to === "stranger" ? K.guardian : K.shop, amount,
+  pay: (at, { amount, to }) => run(`Payment of ${amount} ${at.unit}`, () => transfer(at, to === "stranger" ? K.guardian : K.shop, amount,
     at.keyless ? unsigned(at) : signedBy(at, K.agent))),
-  propose: (at, { amount, memo }) => run(`Agent proposes ${amount} XLM`, () => propose(at, K.shop, amount, memo)),
-  proposeStranger: (at, { amount, memo }) => run(`Agent proposes ${amount} XLM to someone new`, () => propose(at, K.guardian, amount, memo)),
+  propose: (at, { amount, memo }) => run(`Agent proposes ${amount} ${at.unit}`, () => propose(at, K.shop, amount, memo)),
+  proposeStranger: (at, { amount, memo }) => run(`Agent proposes ${amount} ${at.unit} to someone new`, () => propose(at, K.guardian, amount, memo)),
   cancel: (at, { id }) => run(`Guardian vetoes #${id}`, () => invoke(at.policy, "cancel",
     [...ruleArgs(at), addr(K[guardianName].publicKey()), u64(id)], { signers: [K[guardianName]] })),
-  stop: (at) => run("Guardian emergency stop", () => invoke(at.policy, "emergency_stop",
-    [...ruleArgs(at), addr(K[guardianName].publicKey())], { signers: [K[guardianName]] })),
-  unfreeze: (at) => run("Owner unfreezes", () => invoke(at.policy, "unfreeze", ruleArgs(at), asOwner(at))),
+  // The agent has one rule per asset: freezing it means freezing all of them.
+  stop: (at) => run("Guardian emergency stop", () => eachRule(at, false, (r) => freezeRule(r, guardianName))),
+  unfreeze: (at) => run("Owner unfreezes", () => eachRule(at, true, (r) => invoke(r.policy, "unfreeze", ruleArgs(r), asOwner(r)))),
   approve: (at, { id }) => run(`Owner fast-tracks #${id}`, () => invoke(at.policy, "approve", [...ruleArgs(at), u64(id)], asOwner(at))),
   signed: (at) => run("Payment signed with the agent's key", () => transfer(at, K.shop, 5, signedBy(at, K.agent))),
   unsigned: (at) => run("Payment with no signature", () => transfer(at, K.shop, 5, unsigned(at))),
-  // A thief drains the allowed shop with the agent's key; the guardian freezes.
-  drill: async (at) => {
-    for (let i = 1; i <= 3; i++) {
-      const paid = await tryActions.pay(at, { amount: 5 });
-      if (!paid.ok) return { ...paid, label: `Drill, small payment ${i}` };
+  // The owner puts a new agent key on every rule, takes the old one off, and
+  // points Veto Window at the new one. Each step is skipped if an earlier,
+  // interrupted try already did it.
+  rotate: () => run("Replacing the agent's key", async () => {
+    if (!K.next) { K.next = SDK.Keypair.random(); save(); }
+    const fresh = K.next;
+    try { await rpcServer.getAccount(fresh.publicKey()); } catch {
+      await sendAndWait(await build(K.owner, SDK.Operation.createAccount({ destination: fresh.publicKey(), startingBalance: "20" })));
     }
-    const stopped = await tryActions.stop(at);
-    if (!stopped.ok) return stopped;
-    const after = await tryActions.pay(at, { amount: 5 });
-    if (after.code !== 4113) return { ok: false, label: "Drill", error: "expected the payment after the freeze to be refused with #4113" };
-    return { ...stopped, label: "Leaked-key drill" };
-  },
-  // The owner puts a new agent key on the rule, takes the old one off, and
-  // points Veto Window at the new one.
-  rotate: (at) => run("Replacing the agent's key", async () => {
-    const fresh = SDK.Keypair.random();
-    await sendAndWait(await build(K.owner, SDK.Operation.createAccount({ destination: fresh.publicKey(), startingBalance: "20" })));
-    await invoke(at.account, "add_signer", [u32(at.rule), externalSigner(fresh)], asOwner(at));
-    const rule = await readView(at.account, "get_context_rule", [u32(at.rule)]);
-    const i = rule.signers.findIndex((sg) => sg[0] === "External" && compareBytes(sg[2], K.agent.rawPublicKey()) === 0);
-    if (i < 0) throw new Error("the old key is not on the rule");
-    await invoke(at.account, "remove_signer", [u32(at.rule), u32(rule.signer_ids[i])], asOwner(at));
-    const c = await readView(at.policy, "get_config", ruleArgs(at));
-    const last = await invoke(at.policy, "set_params", [...ruleArgs(at), vetoParams({ ...c, agent: fresh.publicKey() })], asOwner(at));
+    let last = null;
+    for (const r of agentRules()) {
+      const find = (rule, kp) => rule.signers.findIndex((sg) => sg[0] === "External" && compareBytes(sg[2], kp.rawPublicKey()) === 0);
+      const read = () => readView(r.account, "get_context_rule", [u32(r.rule)]);
+      if (find(await read(), fresh) < 0) await invoke(r.account, "add_signer", [u32(r.rule), externalSigner(fresh)], asOwner(r));
+      const rule = await read(), old = find(rule, K.agent);
+      if (old >= 0) await invoke(r.account, "remove_signer", [u32(r.rule), u32(rule.signer_ids[old])], asOwner(r));
+    }
     // The keyless account, if there is one, follows the new agent too.
-    if (W.keyless) {
-      const k = here("keyless");
-      const kc = await readView(k.policy, "get_config", ruleArgs(k));
-      await invoke(k.policy, "set_params", [...ruleArgs(k), vetoParams({ ...kc, agent: fresh.publicKey() })], asOwner(k));
-    }
+    for (const r of allRules()) last = await changeParams(r, { agent: fresh.publicKey() });
     K.old = K.agent;
     K.agent = fresh;
+    delete K.next;
     save();
     return last;
+  }),
+  rules: (at, { threshold, delay, tierAbove, tierDelay, expiry, daily }) => run("Changing the rules", async () => {
+    let last = await changeParams(at, {
+      threshold: stroops(threshold), delay_ledgers: delay, expiry_ledgers: expiry,
+      tiers: tierAbove ? [{ above: stroops(tierAbove), delay_ledgers: tierDelay }] : [],
+    });
+    const now = await readView(C.spending_limit_policy, "get_spending_limit_data", [u32(at.rule), addr(at.account)]);
+    if (stroops(daily) !== BigInt(now.spending_limit)) {
+      // OpenZeppelin's policy takes the whole rule, as the account stores it.
+      const rule = await readRaw(at.account, "get_context_rule", [u32(at.rule)]);
+      last = await invoke(C.spending_limit_policy, "set_spending_limit", [i128(stroops(daily)), rule, addr(at.account)], asOwner(at));
+    }
+    return last;
+  }),
+  allow: (at, { on }) => run(on ? "Adding to the allowlist" : "Removing from the allowlist", () => invoke(C.recipient_guard_policy,
+    on ? "add_recipient" : "remove_recipient", [addr(K.guardian.publicKey()), u32(at.rule), addr(at.account)], asOwner(at))),
+  addGuardian: () => run("Adding a guardian", async () => {
+    const active = guardianNames();
+    if (active.length >= MAX_GUARDIANS) throw new Error(`a rule takes ${MAX_GUARDIANS} guardians at most`);
+    const name = ["guardian", "guardian2", "guardian3", "guardian4", "guardian5"].find((n) => !active.includes(n));
+    if (!K[name]) {
+      const fresh = SDK.Keypair.random();
+      await sendAndWait(await build(K.owner, SDK.Operation.createAccount({ destination: fresh.publicKey(), startingBalance: "20" })));
+      K[name] = fresh;
+      W.off = [...(W.off ?? []), name]; // not a guardian until the contract says so
+      save();
+    }
+    return setGuardians([...active, name]);
+  }),
+  removeGuardian: (_at, { name }) => run("Removing a guardian", () => {
+    const left = guardianNames().filter((n) => n !== name);
+    if (!left.length) throw new Error("a rule needs at least one guardian");
+    return setGuardians(left);
   }),
   oldkey: (at) => (K.old
     ? run("Payment with the old key", () => transfer(at, K.shop, 5, signedBy(at, K.old)))
@@ -355,59 +446,232 @@ const tryActions = {
 };
 // One action at a time: they share the owner's sequence number for fees.
 let tryQueue = Promise.resolve();
-function tryCall(path, body) {
-  const at = here();
-  const next = tryQueue.then(() => tryActions[path.replace("/api/", "")](at, body));
+function queued(fn) {
+  const next = tryQueue.then(fn);
   tryQueue = next.catch(() => {});
   return next;
 }
+function tryCall(path, body) {
+  const at = here();
+  return queued(() => tryActions[path.replace("/api/", "")](at, body));
+}
 
-// ---------- an API that charges per call ----------
-// The API is a stand-in that runs in this page; the payments are real. Like
-// demo/paid-api.mjs: modelled on x402 (HTTP 402), not the official protocol.
+// ---------- the watcher: a guardian that never looks away ----------
+// It signs with the last guardian's key and pays its own fees, so it does not
+// wait for the visitor's transactions. It runs while the page is open.
+const WATCH_STORE = "vw-try-watch";
+const WINDOW = 60; // ledgers, about 5 minutes
+const watch = { on: false, vetoAbove: 80, burst: 3, phone: false, topic: "", ...readStore(WATCH_STORE) };
+let onWatch = () => {}; // the page's listener: (line, kind)
+let announced = null; // event ids already told; null until the first look
+let watchFrom = 0; // payments before the watcher started do not count
+function readStore(key) {
+  try { return JSON.parse(localStorage.getItem(key)) ?? {}; } catch { return {}; }
+}
+const watcherName = () => guardianNames().at(-1);
+function setWatch(change) {
+  if (change.on && !watch.on) announced = null;
+  Object.assign(watch, change);
+  if (watch.phone && !watch.topic) {
+    // Anybody who knows the topic can read it, so it has to be unguessable.
+    watch.topic = "vetowindow-" + Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, "0")).join("");
+  }
+  localStorage.setItem(WATCH_STORE, JSON.stringify(watch));
+  return watch;
+}
+/** A push notification through ntfy.sh, a free public service. */
+async function sendAlert(message, { urgent = false, tx } = {}) {
+  // A refusal by ntfy.sh comes without CORS headers, so the browser only says
+  // "failed to fetch": no connection and a blocked network look the same.
+  const res = await fetch("https://ntfy.sh/", { method: "POST", body: JSON.stringify({
+    topic: watch.topic, title: "Veto Window", message, priority: urgent ? 5 : 3, tags: [urgent ? "rotating_light" : "moneybag"],
+    ...(tx ? { click: `${CFG.explorer}/tx/${tx}` } : {}),
+  }) }).catch(() => null);
+  if (!res?.ok) throw new Error(res ? `ntfy.sh answered ${res.status}` : "ntfy.sh can't be reached from this network, or it blocks it. Try another connection");
+}
+let alertsFail = false; // said once, not with every alert
+function tell(message, kind, extra = {}) {
+  onWatch(message, kind, extra.tx);
+  if (!watch.phone) return;
+  sendAlert(message, { urgent: kind === "hold" || kind === "veto", ...extra }).then(() => { alertsFail = false; }, (e) => {
+    if (!alertsFail) onWatch(`Phone alerts are not going out: ${e.message}.`, "bad");
+    alertsFail = true;
+  });
+}
+const coins = (v) => Number(BigInt(v)) / 1e7;
+function eventLine(at, { name, data: d }) {
+  switch (name) {
+    case "proposed": return [`On hold: ${coins(d.amount)} ${at.unit}, "${d.memo || "no reason"}". Veto it if it looks wrong.`, "hold"];
+    case "small_payment_allowed": return [`The agent paid ${coins(d.amount)} ${at.unit}, under the limit.`, "go"];
+    case "executed": return [`Payment ${d.id} of ${coins(d.amount)} ${at.unit} went out after its wait.`, "go"];
+    case "cancelled": return [`Payment ${d.id} was vetoed.`, "veto"];
+    case "emergency_stop": return [`The agent's ${at.unit} rule is frozen.`, "veto"];
+    case "unfrozen": return [`The owner unfroze the agent's ${at.unit} rule.`, "go"];
+    default: return null;
+  }
+}
+async function watchOnce() {
+  const latest = (await rpcServer.getLatestLedger()).sequence;
+  const first = announced === null, told = announced ?? new Set();
+  if (first) watchFrom = latest;
+  const name = watcherName(), me = K[name];
+  for (const m of ["normal", "usd", "keyless"]) {
+    if (!(m === "normal" ? W.rule : W[m])) continue;
+    const at = here(m), feed = feeds[m];
+    await pollEvents(at, feed, latest);
+    for (const ev of [...feed.items].reverse()) {
+      if (told.has(ev.id)) continue;
+      told.add(ev.id);
+      const line = first ? null : eventLine(at, ev);
+      if (line) tell(...line, { tx: ev.tx });
+    }
+    if (watch.vetoAbove !== null) {
+      for (const p of await readView(at.policy, "get_pending", ruleArgs(at))) {
+        if (coins(p.amount) <= watch.vetoAbove || latest > p.expiry_ledger) continue;
+        await invoke(at.policy, "cancel", [...ruleArgs(at), addr(me.publicKey()), u64(p.id)], { signers: [me], source: me });
+        onWatch(`Rule: above ${watch.vetoAbove} ${at.unit}. The watcher vetoed payment ${p.id}.`, "veto");
+      }
+    }
+    // Small payments since the last unfreeze, inside the window.
+    const since = feed.items.findIndex((ev) => ev.name === "unfrozen");
+    const small = (since < 0 ? feed.items : feed.items.slice(0, since))
+      .filter((ev) => ev.name === "small_payment_allowed" && ev.ledger > latest - WINDOW && ev.ledger > watchFrom);
+    if (watch.burst && small.length >= watch.burst) {
+      let froze = false;
+      // The rule under attack first, then the agent's other assets.
+      for (const r of agentRules().sort((a, b) => (b.rule === at.rule) - (a.rule === at.rule))) {
+        if (await readView(r.policy, "is_frozen", ruleArgs(r))) continue;
+        await freezeRule(r, name, me);
+        froze = true;
+      }
+      if (froze) onWatch(`Rule: ${small.length} small payments in 5 minutes looks like a leaked key. The watcher froze the agent.`, "veto");
+    }
+  }
+  announced = told;
+}
+(async () => {
+  let misses = 0;
+  for (;;) {
+    if (watch.on && W) {
+      try {
+        await watchOnce();
+        misses = 0;
+      } catch (e) {
+        if (++misses === 3) onWatch(`The watcher can't reach Stellar: ${e.message}. Retrying.`, "bad");
+      }
+    }
+    await wait(2500);
+  }
+})();
+
+/**
+ * The attack: a thief with the agent's key drains the allowed shop with small
+ * payments until the contract refuses. Nobody here helps the watcher.
+ */
+async function attack(line, changed) {
+  const at = here(), key = K.agent;
+  const paid = [];
+  for (let i = 0; i < 20 && watch.on && !announced; i++) await wait(500); // its first look
+  for (let i = 1; i <= 10; i++) {
+    const r = await run("", () => transfer(at, K.shop, 5, { ...signedBy(at, key), source: key }));
+    if (r.ok) {
+      paid.push(r.tx);
+      line(`Thief: payment ${i} of 5 ${at.unit} went through`, "bad", r.tx);
+      changed();
+      continue;
+    }
+    if (!r.code && !r.refused) { // the freeze landed first: the thief tries again
+      line(`Thief: payment ${i} did not go through. Trying again`);
+      continue;
+    }
+    if (r.code === 4113) line(`Thief: payment ${i} was refused. The agent is frozen (#4113)`, "go");
+    else line(`Thief: payment ${i} was refused${r.code ? ` (#${r.code})` : `: ${r.error}`}`, "go");
+    return { lost: paid.length * 5, unit: at.unit, frozen: r.code === 4113 };
+  }
+  return { lost: paid.length * 5, unit: at.unit, frozen: false };
+}
+
+// ---------- files for a program of the visitor's own ----------
+/** An agent or a guardian, without the other keys. Testnet play money only. */
+function roleFile(kind) {
+  const at = here(); // the guardian file follows the account on screen
+  const base = { kind: `veto-window-${kind}`, network: "testnet", account: at.account, contracts: { ...C, veto_window_policy: at.policy }, shop: K.shop.publicKey() };
+  if (kind === "agent") return { ...base, rule: W.rule, agentSecret: K.agent.secret() }; // the tools pay in XLM
+  return {
+    ...base, guardianSecret: K[watcherName()].secret(), rules: (at.keyless ? [at] : agentRules()).map((r) => ({ rule: r.rule, unit: r.unit })),
+    watch: { vetoAbove: watch.vetoAbove, smallBurst: watch.burst, ...(watch.phone ? { ntfyTopic: watch.topic } : {}) },
+  };
+}
+
+// ---------- paying an API with the official x402 protocol ----------
+// Client, seller and facilitator run in this page with the official packages
+// (docs/x402.js, built from x402-kit.mjs); the payments are real. Between them
+// travel the same headers as over HTTP.
 const API = {
   "/weather": { price: 2, what: "weather API, one call", data: { city: "La Paz", temp_c: 11, sky: "clear" } },
   "/report": { price: 25, what: "market report API, one call", data: { report: "sample data", pages: 12 } },
   "/premium": { price: 80, what: "premium data API, one call (overpriced)", data: { secret: "sample data" } },
 };
-const apiUsed = new Set();
-/** The API's side: is this a real, unused payment of the price to the shop? */
-async function apiAccepts(path, paid) {
-  if (apiUsed.has(paid.tx)) return false;
-  for (let i = 0; i < 8; i++) {
-    const { events } = await rpcServer.getEvents({ startLedger: paid.ledger, filters: [{ type: "contract", contractIds: [C.token_native_xlm_sac], topics: [["*", "*", addr(K.shop.publicKey()).toXDR("base64"), "*"]] }], limit: 50 });
-    const ev = events.find((x) => x.txHash === paid.tx);
-    if (ev) {
-      const v = SDK.scValToNative(ev.value);
-      if (SDK.scValToNative(ev.topic[0]) !== "transfer" || BigInt(v?.amount ?? v) !== stroops(API[path].price)) return false;
-      apiUsed.add(paid.tx);
-      return true;
-    }
-    await wait(1500);
-  }
-  return false;
-}
+let x402Kit = null;
+const loadX402 = () => (x402Kit ??= new Promise((ok, fail) => {
+  const s = Object.assign(document.createElement("script"), { src: "x402.js" });
+  s.onload = () => ok(window.VetoX402);
+  s.onerror = () => { x402Kit = null; s.remove(); fail(new Error("could not load the x402 packages")); };
+  document.head.append(s);
+}));
 async function agentBuys(path, line, changed) {
-  const at = here("normal"), { price, what, data } = API[path];
-  const call = (name, body) => { const next = tryQueue.then(() => tryActions[name](at, body)); tryQueue = next.catch(() => {}); return next; };
-  line(`GET ${path}  ->  402 Payment Required, ${price} XLM`);
-  let paid = await call("pay", { amount: price });
-  if (paid.code === 4106) {
-    line("above the limit: the agent proposes it with a reason");
-    const p = await call("propose", { amount: price, memo: what });
-    if (!p.ok) return line(`refused${p.code ? " #" + p.code : ""}: ${p.error}`);
-    line(`on hold as payment ${p.result}. Veto it as the Guardian, or let the timer run`);
+  const at = here(), { createSeller, createBuyer } = await loadX402();
+  const seller = await createSeller({
+    products: Object.fromEntries(Object.entries(API).map(([p, a]) => [p, { ...a, price: stroops(a.price) }])),
+    asset: at.token, payTo: K.shop.publicKey(), facilitatorSecret: K.shop.secret(), rpcUrl: CFG.rpc,
+    policies: [C.veto_window_policy, C.spending_limit_policy, C.recipient_guard_policy],
+  });
+  const as = signedBy(at, K.agent);
+  const buyer = createBuyer({ account: at.account, asset: at.token, rpcUrl: CFG.rpc, maxAmount: stroops(1000),
+    authorizeEntry: (entry, until) => signSmartAccount(entry, as.as, until) });
+  const header = (r) => (name) => r.headers[name.toUpperCase()] ?? null;
+
+  const { price, what } = API[path];
+  line(`GET ${path}`);
+  const asked = await seller.handle(path);
+  line(`${asked.status} Payment Required: ${price} ${at.unit}, scheme "exact"`, "hold");
+  const required = buyer.read(header(asked));
+  // Signs the payment, or says which policy refused it.
+  const sign = async () => {
+    try {
+      return { headers: await buyer.pay(required) };
+    } catch (e) {
+      const why = await run("", async () => { await transfer(at, K.shop, price, { ...as, dryRun: true }); throw e; });
+      return { code: why.code, error: why.error };
+    }
+  };
+  let signed = await sign();
+  if (signed.code === 4106) {
+    line("Above the limit. The agent proposes it with the API's description as the reason", "hold");
+    const p = await queued(() => tryActions.propose(at, { amount: price, memo: what }));
+    if (!p.ok) return line(`Refused${p.code ? ` (#${p.code})` : ""}: ${p.error}`, "bad");
+    line(`On hold as payment ${p.result}. Veto it as the Guardian, or let the timer run`, "hold");
     changed();
     for (;;) {
       await wait(3000);
       const open = (await readView(at.policy, "get_pending", ruleArgs(at))).find((x) => x.id === p.result);
-      if (!open) return line("vetoed: the agent gives up, nothing was paid");
-      if ((await rpcServer.getLatestLedger()).sequence >= open.unlock_ledger) break;
+      if (!open) return line("Vetoed. The agent gives up and nothing was paid", "bad");
+      if ((await rpcServer.getLatestLedger()).sequence > open.unlock_ledger) break;
     }
-    paid = await call("pay", { amount: price });
+    signed = await sign();
   }
-  if (!paid.ok) return line(`payment refused${paid.code ? " #" + paid.code : ""}: nothing was paid`);
-  line(`paid ${price} XLM, transaction ${paid.tx.slice(0, 10)}...`);
+  if (!signed.headers) return line(`Refused${signed.code ? ` (#${signed.code})` : `: ${signed.error}`}. Nothing was paid`, "bad");
+  line("The agent signed the payment. The seller checks it and settles it on Stellar");
+  const answer = await seller.handle(path, signed.headers["PAYMENT-SIGNATURE"]);
+  if (answer.status !== 200) return line(`${answer.status}: ${answer.body.error}. Nothing was paid`, "bad");
+  line(`200 OK: ${JSON.stringify(answer.body)}`, "go", buyer.receipt(header(answer)).transaction);
   changed();
-  line((await apiAccepts(path, paid)) ? `GET ${path}  ->  200 OK  ${JSON.stringify(data)}` : `GET ${path}  ->  402, payment not recognised`);
+}
+/** A QR code as an SVG string. */
+async function qrSvg(text) {
+  const { qrcode } = await loadX402();
+  const q = qrcode(0, "M");
+  q.addData(text);
+  q.make();
+  return q.createSvgTag({ cellSize: 4, margin: 8, scalable: true });
 }
