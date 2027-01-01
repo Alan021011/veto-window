@@ -214,7 +214,7 @@
   <ol class="how" id="how">
     <li><b>The agent pays small amounts itself</b> <span id="how1"></span></li>
     <li><b>Anything larger waits in public</b> with the agent's reason, <span id="how2"></span></li>
-    <li><b>Any guardian can veto it</b> during the wait. Otherwise it pays once, exactly as announced.</li>
+    <li><b>Any guardian can veto it</b> during the wait. Otherwise it can be paid once, exactly as announced.</li>
   </ol>
 
   <div class="roles" role="group" aria-label="View as">
@@ -501,12 +501,12 @@ async function refresh() {
     $("stateicon").innerHTML = ICON.hold;
     const total = open.reduce((s, p) => s + BigInt(p.amount), 0n);
     setText("headline", `${open.length === 1 ? "One payment" : open.length + " payments"} on hold, ${xlm(total)} XLM`);
-    setText("subline", "Read the reason before the timer ends. Any guardian can veto; if nobody does, it pays once.");
+    setText("subline", "Read the reason before the timer ends. Any guardian can veto; if nobody does, the payment can be sent once.");
   } else {
     st.className = "state" + (st.classList.contains("changed") ? " changed" : "");
     $("stateicon").innerHTML = ICON.go;
     setText("headline", "Protected. Nothing is waiting.");
-    setText("subline", `The agent pays up to ${xlm(c.threshold)} XLM on its own. Anything larger will show up here first, with its reason and a timer.`);
+    setText("subline", `The agent pays up to ${xlm(c.threshold)} XLM on its own. Anything larger will show up here first, with its reason and a timer. This covers XLM transfers on the agent's rule.`);
   }
 
   document.title = S.frozen ? `Frozen · ${PAGE_TITLE}` : open.length ? `(${open.length}) on hold · ${PAGE_TITLE}` : PAGE_TITLE;
@@ -658,7 +658,7 @@ const REFUSAL = {
   4109: "Too many payments on hold. Wait or veto some first.",
   4111: "That amount is under the limit: just pay it.",
   4113: "The agent is frozen. The owner has to unfreeze it first.",
-  4114: "The reason is too long: 140 characters at most.",
+  4114: "The reason is too long: 140 bytes at most.",
 };
 async function act(path, body, btn, done) {
   btn.disabled = true;

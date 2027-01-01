@@ -18,11 +18,12 @@ function updateGuide() {
     const names = new Set(S.feed.map((f) => f.name));
     for (const [k, g] of Object.entries(GUIDE)) if (g.seen?.(names)) guideDone.add(k);
   }
-  const key = [...guideDone].sort().join();
+  const first = isKeyless() && !guideDone.has("keyless") ? "keyless" : null;
+  const key = [...guideDone].sort().join() + "|" + first;
   if (key === guideKey && guideKey) return;
-  guideKey = key || "none";
+  guideKey = key;
   localStorage.setItem(GUIDE_STORE, JSON.stringify([...guideDone]));
-  const now = Object.keys(GUIDE).find((k) => !guideDone.has(k));
+  const now = first ?? Object.keys(GUIDE).find((k) => !guideDone.has(k));
   for (const li of $("guide").children) {
     const k = li.dataset.step;
     li.className = guideDone.has(k) ? "done" : k === now ? "now" : "";
@@ -35,7 +36,7 @@ async function goTo(k) {
   if (tryMode() !== m) await showMode(m);
   setRole(g.role);
   if (g.preset) { [$("amt").value, $("memo").value] = PRESETS[g.preset]; syncForm(); }
-  const el = m === "keyless" && !hasKeyless() ? $("createkeyless") : document.querySelector(g.target);
+  const el = !hasAccount(m) ? $(m === "keyless" ? "createkeyless" : "createnormal") : document.querySelector(g.target);
   el.scrollIntoView({ block: "center", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
   el.focus?.({ preventScroll: true });
 }
@@ -43,7 +44,7 @@ async function goTo(k) {
 // ---------- normal / keyless ----------
 const MODE_TEXT = {
   normal: "The agent's key can pay small amounts by itself. Larger payments wait for a veto.",
-  keyless: "A second account of yours. Its payment rule has no signers, so the agent's key cannot pay: it can only announce payments. Your owner key still controls the account, so keep that one offline in real use.",
+  keyless: "A separate account of yours. Its payment rule has no signers, so the agent's key cannot pay: it can only announce payments. Your owner key still controls the account, so keep that one offline in real use.",
 };
 const KEYLESS_NOTE = {
   guardian: "You are a guardian. Veto an announced payment, or freeze the rule. You can never make one.",
@@ -51,6 +52,7 @@ const KEYLESS_NOTE = {
   owner: "You own the account. Yours is the only key with power over it, and it is not part of paying.",
 };
 const isKeyless = () => tryMode() === "keyless";
+const hasAccount = (m) => (m === "keyless" ? hasKeyless() : hasNormal());
 
 /** Runs at the end of every refresh(): what reads differently in keyless mode. */
 function afterRefresh() {
@@ -78,7 +80,8 @@ function showMode(m) {
   document.querySelectorAll("[data-mode]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.mode === m)));
   $("modenote").textContent = MODE_TEXT[m];
   $("needkeyless").hidden = m !== "keyless" || hasKeyless();
-  $("modebody").hidden = m === "keyless" && !hasKeyless();
+  $("neednormal").hidden = m !== "normal" || hasNormal();
+  $("modebody").hidden = !hasAccount(m);
   // Forget what the other account had on screen.
   S = null; pendingKey = ""; storyKey = ""; historyKey = ""; lastMood = "";
   vetoedNow.clear(); shownCards.clear(); storySeen.clear();
@@ -89,41 +92,65 @@ function showMode(m) {
   $("pending").innerHTML = `<div class="empty">Loading…</div>`;
   $("story").innerHTML = "";
   setRole(role);
-  return refresh();
+  renderSigners();
+  updateGuide();
+  return hasAccount(m) ? refresh() : undefined;
+}
+/** Either guardian can veto or freeze alone: pick which one signs. */
+function renderSigners() {
+  const list = guardians();
+  $("signas").hidden = role !== "guardian" || list.length < 2;
+  $("signas").innerHTML = "Sign as " + list.map((g, i) =>
+    `<button type="button" data-guardian="${g.name}" aria-pressed="${g.on}">Guardian ${i + 1} <small>${short(g.key)}</small></button>`).join("");
 }
 
 // ---------- long jobs with visible steps ----------
 async function withSteps(btn, listId, failId, job) {
   const items = [...$(listId).children];
-  btn.disabled = true;
+  const all = btn.closest("section").querySelectorAll("button");
+  all.forEach((b) => (b.disabled = true));
   $(failId).textContent = "";
   $(listId).hidden = false;
+  $(listId).scrollIntoView({ block: "nearest" });
   const step = (n) => items.forEach((li, i) => (li.className = i < n ? "done" : i === n ? "doing" : ""));
   try {
     await job(step);
     return true;
   } catch (e) {
     console.error(e);
-    $(failId).textContent = `That did not work: ${e.message}. Testnet may be busy: try again.`;
+    $(failId).textContent = `That did not work: ${e.message}. Testnet may be busy: try again. Meanwhile, you can `;
+    $(failId).append(Object.assign(document.createElement("a"), { href: "live.html", textContent: "watch our demo account" }), ".");
     return false;
   } finally {
-    btn.disabled = false;
+    all.forEach((b) => (b.disabled = false));
     $(listId).hidden = true;
     step(-1);
   }
 }
 async function enter() {
   document.body.classList.add("ready");
-  await showMode(location.hash === "#keyless" ? "keyless" : "normal");
+  await showMode(location.hash === "#keyless" || !hasNormal() ? "keyless" : "normal");
 }
 $("create").addEventListener("click", async () => {
   if (await withSteps($("create"), "steps", "createfail", createWallet)) { await enter(); scrollTo(0, 0); }
 });
+$("startkeyless").addEventListener("click", async () => {
+  if (await withSteps($("startkeyless"), "sksteps", "createfail", createKeyless)) {
+    role = "agent";
+    document.body.classList.add("ready");
+    await showMode("keyless");
+    scrollTo(0, 0);
+  }
+});
+$("createnormal").addEventListener("click", async () => {
+  if (await withSteps($("createnormal"), "nsteps", "nfail", createWallet)) await showMode("normal");
+});
+if (location.hash === "#keyless") { $("startkeyless").classList.add("go"); $("create").classList.remove("go"); }
 $("createkeyless").addEventListener("click", async () => {
   if (await withSteps($("createkeyless"), "ksteps", "kfail", createKeyless)) { role = "agent"; await showMode("keyless"); }
 });
 $("restart").addEventListener("click", () => {
-  if (!confirm("Forget these test wallets and create new ones? Their test keys are deleted from this browser.")) return;
+  if (!confirm("Forget these test wallets and create new ones? Their test keys are deleted from this browser. The accounts stay on testnet, but nobody will be able to use them.")) return;
   forgetWallet();
   localStorage.removeItem(GUIDE_STORE);
   location.reload();
@@ -146,7 +173,8 @@ document.addEventListener("click", (e) => {
   const b = e.target.closest("button");
   if (!b) return;
   if (b.dataset.go) return goTo(b.dataset.go);
-  if (b.dataset.try === "signed") { guideDone.add("keyless"); updateGuide(); }
+  if (b.dataset.guardian) { setGuardian(b.dataset.guardian); return renderSigners(); }
+  if (b.dataset.role) renderSigners();
   if (b.dataset.mode) return showMode(b.dataset.mode);
   if (b.dataset.api) return buy(b.dataset.api, b);
   const amount = Number($("amt").value);
@@ -155,7 +183,8 @@ document.addEventListener("click", (e) => {
     case "drill": return go("drill", {}, "15 XLM left before the freeze, then the next payment was refused (#4113). Now replace the key as the Owner, then unfreeze");
     case "rotate": return go("rotate", {}, "Agent key replaced: the new key is on the rule, the leaked one is off");
     case "oldkey": return go("oldkey", {}, "Paid");
-    case "signed": return go("signed", {}, "Paid");
+    // The step counts only once the contract has refused the agent's key.
+    case "signed": return go("signed", {}, "Paid").then((r) => { if (r?.code === 3016) { guideDone.add("keyless"); updateGuide(); } });
     case "unsigned": return go("unsigned", {}, "Paid");
     case "stranger": return go("proposeStranger", { amount, memo: $("memo").value }, "Proposed");
   }

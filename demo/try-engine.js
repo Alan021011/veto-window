@@ -19,8 +19,9 @@ const rpcServer = new SDK.rpc.Server(CFG.rpc);
 const C = CFG.contracts; // shared contracts; the smart account is the visitor's
 const { xdr } = SDK;
 
-let W = null; // { account, rule, since, secrets, keyless?: { account, rule, since } }
-let K = null; // { owner, agent, guardian, shop, old? } keypairs
+let W = null; // { account?, rule?, since?, secrets, keyless?: { account, rule, since } }
+let K = null; // { owner, agent, guardian, guardian2?, shop, old? } keypairs
+let guardianName = "guardian"; // which of the two guardians signs
 let mode = "normal";
 /** The account on screen: { account, rule, since, policy }. */
 const here = (m = mode) => (m === "keyless"
@@ -130,20 +131,29 @@ async function readView(contract, method, args) {
 }
 
 // ---------- create the visitor's wallet ----------
-async function createWallet(onStep) {
-  const P = CFG.params;
-  W = null;
-  K = Object.fromEntries(["owner", "agent", "guardian", "shop"].map((n) => [n, SDK.Keypair.random()]));
-
-  onStep(0);
+/** Makes the test keys and funds them, once: both accounts share them. */
+async function ensureKeys() {
+  if (W) return;
+  const names = ["agent", "guardian", "guardian2", "shop"];
+  K = Object.fromEntries(["owner", ...names].map((n) => [n, SDK.Keypair.random()]));
   const bot = await fetch(`${CFG.friendbot}?addr=${encodeURIComponent(K.owner.publicKey())}`);
   if (!bot.ok) throw new Error("Stellar's testnet faucet did not answer. Wait a moment and try again");
   for (let i = 0; ; i++) {
     try { await rpcServer.getAccount(K.owner.publicKey()); break; } catch (e) { if (i > 15) throw e; await wait(1000); }
   }
-  await sendAndWait(await build(K.owner, ...["agent", "guardian", "shop"].map((n) =>
+  await sendAndWait(await build(K.owner, ...names.map((n) =>
     SDK.Operation.createAccount({ destination: K[n].publicKey(), startingBalance: "20" }))));
+  W = {};
+}
+/** Wallets made before the second guardian existed have only one. */
+const guardianNames = () => ["guardian", "guardian2"].filter((n) => K?.[n]);
+const guardianKeys = () => guardianNames().map((n) => K[n].publicKey());
 
+/** The normal account: small payments at once, larger ones after a wait. */
+async function createWallet(onStep) {
+  const P = CFG.params;
+  onStep(0);
+  await ensureKeys();
   onStep(1);
   const { account, since } = await deployAccount(CFG.funding);
 
@@ -153,14 +163,14 @@ async function createWallet(onStep) {
     [C.recipient_guard_policy, struct({ recipients: vec([addr(K.shop.publicKey())]) })],
     [C.veto_window_policy, vetoParams({
       agent: K.agent.publicKey(),
-      guardians: [K.guardian.publicKey()],
+      guardians: guardianKeys(),
       threshold: stroops(P.threshold),
       delay_ledgers: P.delayLedgers,
       expiry_ledgers: P.expiryLedgers,
       tiers: [{ above: stroops(P.tierAbove), delay_ledgers: P.tierDelayLedgers }],
     })],
   ]);
-  W = { account, rule: added.result.id, since };
+  Object.assign(W, { account, rule: added.result.id, since });
   save();
 }
 /** A new OpenZeppelin smart account, owned by the visitor's owner key. */
@@ -187,14 +197,15 @@ const addAgentRule = (account, signers, policies) => invoke(account, "add_contex
   enumVal("CallContract", addr(C.token_native_xlm_sac)), str("agent"), xdr.ScVal.scvVoid(), vec(signers), contractMap(policies),
 ], { as: { account, signer: K.owner, rule: 0 } });
 
-/** The second account: an admin rule and a payment rule with no signers, nothing else. */
+/** The keyless account: an admin rule and a payment rule with no signers, nothing else. */
 async function createKeyless(onStep) {
   const P = CFG.params;
   onStep(0);
+  await ensureKeys();
   const { account, since } = await deployAccount(CFG.keyless.funding);
   onStep(1);
   const added = await addAgentRule(account, [], [[CFG.keyless.policy, vetoParams({
-    agent: K.agent.publicKey(), guardians: [K.guardian.publicKey()], threshold: 0n,
+    agent: K.agent.publicKey(), guardians: guardianKeys(), threshold: 0n,
     delay_ledgers: P.delayLedgers, expiry_ledgers: P.expiryLedgers, tiers: [],
   })]]);
   const rule = added.result.id;
@@ -208,7 +219,7 @@ async function createKeyless(onStep) {
 function loadWallet() {
   try {
     const w = JSON.parse(localStorage.getItem(TRY_STORE));
-    if (!w?.account || !w.secrets) return false;
+    if (!(w?.account || w?.keyless) || !w.secrets) return false;
     K = Object.fromEntries(Object.entries(w.secrets).map(([n, s]) => [n, SDK.Keypair.fromSecret(s)]));
     W = w;
     return true;
@@ -237,7 +248,7 @@ async function pollEvents(at, feed, latest) {
 }
 async function tryState() {
   const m = mode;
-  if (!W?.rule || (m === "keyless" && !W.keyless)) throw new Error("no wallet yet");
+  if (m === "keyless" ? !W?.keyless : !W?.rule) throw new Error("no wallet yet");
   const at = here(m), feed = feeds[m];
   const on = [addr(at.account), u32(at.rule)];
   const latest = (await rpcServer.getLatestLedger()).sequence;
@@ -291,9 +302,9 @@ const tryActions = {
   propose: (at, { amount, memo }) => run(`Agent proposes ${amount} XLM`, () => propose(at, K.shop, amount, memo)),
   proposeStranger: (at, { amount, memo }) => run(`Agent proposes ${amount} XLM to someone new`, () => propose(at, K.guardian, amount, memo)),
   cancel: (at, { id }) => run(`Guardian vetoes #${id}`, () => invoke(at.policy, "cancel",
-    [...ruleArgs(at), addr(K.guardian.publicKey()), u64(id)], { signers: [K.guardian] })),
+    [...ruleArgs(at), addr(K[guardianName].publicKey()), u64(id)], { signers: [K[guardianName]] })),
   stop: (at) => run("Guardian emergency stop", () => invoke(at.policy, "emergency_stop",
-    [...ruleArgs(at), addr(K.guardian.publicKey())], { signers: [K.guardian] })),
+    [...ruleArgs(at), addr(K[guardianName].publicKey())], { signers: [K[guardianName]] })),
   unfreeze: (at) => run("Owner unfreezes", () => invoke(at.policy, "unfreeze", ruleArgs(at), asOwner(at))),
   approve: (at, { id }) => run(`Owner fast-tracks #${id}`, () => invoke(at.policy, "approve", [...ruleArgs(at), u64(id)], asOwner(at))),
   signed: (at) => run("Payment signed with the agent's key", () => transfer(at, K.shop, 5, signedBy(at, K.agent))),

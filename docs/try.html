@@ -187,6 +187,14 @@
   .start h1 { font: 700 clamp(30px, 5vw, 44px)/1.05 "IBM Plex Sans Condensed", sans-serif; margin: 0 0 12px; max-width: 18em; }
   .start p { max-width: 42em; color: var(--ink-2); }
   .start .btn { font-size: 17px; padding: 0 22px; }
+  .choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; margin: 20px 0 4px; }
+  .choices > div { border: 1.5px solid var(--rule); border-radius: 14px; padding: 18px 20px; display: flex; flex-direction: column; align-items: flex-start; }
+  .choices h2 { font-size: 20px; margin: 0 0 4px; } .choices h2 small { font-size: 13px; font-weight: 500; color: var(--ink-2); }
+  .choices p { margin: 0 0 16px; flex: 1; }
+  .start .fine { font-size: 14px; margin-top: 18px; }
+  .signas { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 0 0 18px; font-size: 15px; color: var(--ink-2); }
+  .signas button { font: inherit; font-weight: 600; min-height: 44px; padding: 0 14px; border-radius: 10px; border: 1.5px solid var(--rule); background: var(--paper); color: var(--ink); cursor: pointer; }
+  .signas button[aria-pressed="true"] { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
   .steps { list-style: none; padding: 0; margin: 20px 0 0; }
   .steps li { padding: 6px 0 6px 30px; position: relative; color: var(--ink-2); }
   .steps li::before { content: ""; position: absolute; left: 4px; top: 12px; width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--rule); box-sizing: border-box; }
@@ -221,20 +229,36 @@
 <div class="wrap">
   <section class="start" id="start">
     <h1>Create a test wallet and try the veto yourself.</h1>
-    <p>This creates your own smart account on Stellar testnet, with an AI agent's key, a guardian and a shop. You play all three: pay as the agent, veto as the guardian, unfreeze as the owner. Accepted actions are real testnet transactions.</p>
-    <p>No sign-up, no extension, no real money. The test keys are made in this browser and stay in it. Never send real funds to these addresses.</p>
-    <button class="btn go" id="create" type="button">Create my test wallet</button>
+    <p>This creates your own smart account on Stellar testnet, with an AI agent's key, two guardians and a shop. You play every part: pay as the agent, veto as a guardian, unfreeze as the owner. Accepted actions are real testnet transactions.</p>
+    <div class="choices">
+      <div>
+        <h2>Normal mode</h2>
+        <p>The agent pays small amounts by itself. Larger payments wait for a veto.</p>
+        <button class="btn go" id="create" type="button">Create my test wallet</button>
+      </div>
+      <div>
+        <h2>Keyless mode <small>experimental</small></h2>
+        <p>The agent's key can't pay. It announces every payment, and all of them wait.</p>
+        <button class="btn" id="startkeyless" type="button">Start with keyless mode</button>
+      </div>
+    </div>
     <ol class="steps" id="steps" hidden aria-live="polite">
       <li>Getting free test XLM and creating the keys</li>
       <li>Deploying your smart account</li>
       <li>Adding the agent, with a daily limit, an allowlist and Veto Window</li>
     </ol>
+    <ol class="steps" id="sksteps" hidden aria-live="polite">
+      <li>Getting free test XLM, creating the keys and deploying your smart account</li>
+      <li>Adding a payment rule with no signers</li>
+      <li>Setting its daily budget and its allowlist</li>
+    </ol>
     <p class="fail" id="createfail" role="alert"></p>
+    <p class="fine">No sign-up, no extension, no real money. One person plays every part here; in real use each key belongs to someone else. The test keys are made in this browser and kept in its storage without encryption, so use your own computer and never send real funds to these addresses.</p>
     <p><a href="./">Back to the website</a></p>
   </section>
   <div class="console">
   <div class="mine">
-    <b>These smart accounts are yours, on Stellar testnet.</b> Their test keys live only in this browser. Try this first:
+    <b>These smart accounts are yours, on Stellar testnet.</b> Their test keys live only in this browser, without encryption. Try this first:
     <ol class="guide" id="guide">
       <li data-step="propose"><span>As the <b>Agent</b>, propose the injected 90 XLM invoice. It goes on hold.</span></li>
       <li data-step="veto"><span>As the <b>Guardian</b>, read the reason and veto it before the timer ends.</span></li>
@@ -258,6 +282,16 @@
       <li>Setting its daily budget and its allowlist</li>
     </ol>
     <p class="fail" id="kfail" role="alert"></p>
+  </section>
+  <section class="start" id="neednormal" hidden>
+    <p>Normal mode uses its own smart account: the agent's key pays small amounts at once, and larger payments wait for a veto.</p>
+    <button class="btn go" id="createnormal" type="button">Create my normal account</button>
+    <ol class="steps" id="nsteps" hidden aria-live="polite">
+      <li>Checking the keys</li>
+      <li>Deploying a second smart account</li>
+      <li>Adding the agent, with a daily limit, an allowlist and Veto Window</li>
+    </ol>
+    <p class="fail" id="nfail" role="alert"></p>
   </section>
   <div id="modebody">
   <div class="top">
@@ -283,7 +317,7 @@
   <ol class="how" id="how">
     <li><b>The agent pays small amounts itself</b> <span id="how1"></span></li>
     <li><b>Anything larger waits in public</b> with the agent's reason, <span id="how2"></span></li>
-    <li><b>Any guardian can veto it</b> during the wait. Otherwise it pays once, exactly as announced.</li>
+    <li><b>Any guardian can veto it</b> during the wait. Otherwise it can be paid once, exactly as announced.</li>
   </ol>
 
   <div class="roles" role="group" aria-label="View as">
@@ -292,6 +326,7 @@
     <button data-role="owner" aria-pressed="false">Owner</button>
   </div>
   <p class="role-note" id="rolenote"></p>
+  <div class="signas" id="signas" role="group" aria-label="Sign as" hidden></div>
 
   <div class="cols">
     <div>
@@ -338,7 +373,7 @@
           </div>
           <pre class="apilog" id="apilog" aria-live="polite" hidden></pre>
           <h3>Leaked key drill</h3>
-          <p>A thief uses the agent's key to send 5 XLM to the shop, three times. The guardian then freezes the agent, and the next payment is refused.</p>
+          <p>A thief uses the agent's key to send 5 XLM to the shop, three times. The guardian then freezes the agent, and the next payment is refused. Here the page does the guardian's part; the watcher that does it by itself runs from the repo.</p>
           <button class="btn" data-try="drill">Simulate a leaked key</button>
         </div>
       </div>
@@ -389,7 +424,7 @@
 
 <script src="https://cdn.jsdelivr.net/npm/@stellar/stellar-sdk@17.5.0/dist/stellar-sdk.min.js" integrity="sha384-aNdKfB2RHoGc/Ywyjf+Uuen9CehQ/YPSLNiD8kYm1EyaTmGwXOwKeou7PYdo1rqm" crossorigin="anonymous"></script>
 <script>
-const { tryState, tryCall, agentBuys, createWallet, createKeyless, hasKeyless, tryMode, setTryMode, loadWallet, forgetWallet } = (() => {
+const { tryState, tryCall, agentBuys, createWallet, createKeyless, hasKeyless, hasNormal, guardians, setGuardian, tryMode, setTryMode, loadWallet, forgetWallet } = (() => {
 const SDK = window.StellarSdk;
 const CFG = {
   "rpc": "https://soroban-testnet.stellar.org",
@@ -441,8 +476,9 @@ const rpcServer = new SDK.rpc.Server(CFG.rpc);
 const C = CFG.contracts; // shared contracts; the smart account is the visitor's
 const { xdr } = SDK;
 
-let W = null; // { account, rule, since, secrets, keyless?: { account, rule, since } }
-let K = null; // { owner, agent, guardian, shop, old? } keypairs
+let W = null; // { account?, rule?, since?, secrets, keyless?: { account, rule, since } }
+let K = null; // { owner, agent, guardian, guardian2?, shop, old? } keypairs
+let guardianName = "guardian"; // which of the two guardians signs
 let mode = "normal";
 /** The account on screen: { account, rule, since, policy }. */
 const here = (m = mode) => (m === "keyless"
@@ -552,20 +588,29 @@ async function readView(contract, method, args) {
 }
 
 // ---------- create the visitor's wallet ----------
-async function createWallet(onStep) {
-  const P = CFG.params;
-  W = null;
-  K = Object.fromEntries(["owner", "agent", "guardian", "shop"].map((n) => [n, SDK.Keypair.random()]));
-
-  onStep(0);
+/** Makes the test keys and funds them, once: both accounts share them. */
+async function ensureKeys() {
+  if (W) return;
+  const names = ["agent", "guardian", "guardian2", "shop"];
+  K = Object.fromEntries(["owner", ...names].map((n) => [n, SDK.Keypair.random()]));
   const bot = await fetch(`${CFG.friendbot}?addr=${encodeURIComponent(K.owner.publicKey())}`);
   if (!bot.ok) throw new Error("Stellar's testnet faucet did not answer. Wait a moment and try again");
   for (let i = 0; ; i++) {
     try { await rpcServer.getAccount(K.owner.publicKey()); break; } catch (e) { if (i > 15) throw e; await wait(1000); }
   }
-  await sendAndWait(await build(K.owner, ...["agent", "guardian", "shop"].map((n) =>
+  await sendAndWait(await build(K.owner, ...names.map((n) =>
     SDK.Operation.createAccount({ destination: K[n].publicKey(), startingBalance: "20" }))));
+  W = {};
+}
+/** Wallets made before the second guardian existed have only one. */
+const guardianNames = () => ["guardian", "guardian2"].filter((n) => K?.[n]);
+const guardianKeys = () => guardianNames().map((n) => K[n].publicKey());
 
+/** The normal account: small payments at once, larger ones after a wait. */
+async function createWallet(onStep) {
+  const P = CFG.params;
+  onStep(0);
+  await ensureKeys();
   onStep(1);
   const { account, since } = await deployAccount(CFG.funding);
 
@@ -575,14 +620,14 @@ async function createWallet(onStep) {
     [C.recipient_guard_policy, struct({ recipients: vec([addr(K.shop.publicKey())]) })],
     [C.veto_window_policy, vetoParams({
       agent: K.agent.publicKey(),
-      guardians: [K.guardian.publicKey()],
+      guardians: guardianKeys(),
       threshold: stroops(P.threshold),
       delay_ledgers: P.delayLedgers,
       expiry_ledgers: P.expiryLedgers,
       tiers: [{ above: stroops(P.tierAbove), delay_ledgers: P.tierDelayLedgers }],
     })],
   ]);
-  W = { account, rule: added.result.id, since };
+  Object.assign(W, { account, rule: added.result.id, since });
   save();
 }
 /** A new OpenZeppelin smart account, owned by the visitor's owner key. */
@@ -609,14 +654,15 @@ const addAgentRule = (account, signers, policies) => invoke(account, "add_contex
   enumVal("CallContract", addr(C.token_native_xlm_sac)), str("agent"), xdr.ScVal.scvVoid(), vec(signers), contractMap(policies),
 ], { as: { account, signer: K.owner, rule: 0 } });
 
-/** The second account: an admin rule and a payment rule with no signers, nothing else. */
+/** The keyless account: an admin rule and a payment rule with no signers, nothing else. */
 async function createKeyless(onStep) {
   const P = CFG.params;
   onStep(0);
+  await ensureKeys();
   const { account, since } = await deployAccount(CFG.keyless.funding);
   onStep(1);
   const added = await addAgentRule(account, [], [[CFG.keyless.policy, vetoParams({
-    agent: K.agent.publicKey(), guardians: [K.guardian.publicKey()], threshold: 0n,
+    agent: K.agent.publicKey(), guardians: guardianKeys(), threshold: 0n,
     delay_ledgers: P.delayLedgers, expiry_ledgers: P.expiryLedgers, tiers: [],
   })]]);
   const rule = added.result.id;
@@ -630,7 +676,7 @@ async function createKeyless(onStep) {
 function loadWallet() {
   try {
     const w = JSON.parse(localStorage.getItem(TRY_STORE));
-    if (!w?.account || !w.secrets) return false;
+    if (!(w?.account || w?.keyless) || !w.secrets) return false;
     K = Object.fromEntries(Object.entries(w.secrets).map(([n, s]) => [n, SDK.Keypair.fromSecret(s)]));
     W = w;
     return true;
@@ -659,7 +705,7 @@ async function pollEvents(at, feed, latest) {
 }
 async function tryState() {
   const m = mode;
-  if (!W?.rule || (m === "keyless" && !W.keyless)) throw new Error("no wallet yet");
+  if (m === "keyless" ? !W?.keyless : !W?.rule) throw new Error("no wallet yet");
   const at = here(m), feed = feeds[m];
   const on = [addr(at.account), u32(at.rule)];
   const latest = (await rpcServer.getLatestLedger()).sequence;
@@ -713,9 +759,9 @@ const tryActions = {
   propose: (at, { amount, memo }) => run(`Agent proposes ${amount} XLM`, () => propose(at, K.shop, amount, memo)),
   proposeStranger: (at, { amount, memo }) => run(`Agent proposes ${amount} XLM to someone new`, () => propose(at, K.guardian, amount, memo)),
   cancel: (at, { id }) => run(`Guardian vetoes #${id}`, () => invoke(at.policy, "cancel",
-    [...ruleArgs(at), addr(K.guardian.publicKey()), u64(id)], { signers: [K.guardian] })),
+    [...ruleArgs(at), addr(K[guardianName].publicKey()), u64(id)], { signers: [K[guardianName]] })),
   stop: (at) => run("Guardian emergency stop", () => invoke(at.policy, "emergency_stop",
-    [...ruleArgs(at), addr(K.guardian.publicKey())], { signers: [K.guardian] })),
+    [...ruleArgs(at), addr(K[guardianName].publicKey())], { signers: [K[guardianName]] })),
   unfreeze: (at) => run("Owner unfreezes", () => invoke(at.policy, "unfreeze", ruleArgs(at), asOwner(at))),
   approve: (at, { id }) => run(`Owner fast-tracks #${id}`, () => invoke(at.policy, "approve", [...ruleArgs(at), u64(id)], asOwner(at))),
   signed: (at) => run("Payment signed with the agent's key", () => transfer(at, K.shop, 5, signedBy(at, K.agent))),
@@ -819,7 +865,8 @@ async function agentBuys(path, line, changed) {
 }
 
 return { tryState, tryCall, agentBuys, createWallet, createKeyless, loadWallet,
-  hasKeyless: () => Boolean(W?.keyless), tryMode: () => mode, setTryMode: (m) => { mode = m; }, forgetWallet: () => localStorage.removeItem(TRY_STORE) };
+  hasKeyless: () => Boolean(W?.keyless), hasNormal: () => Boolean(W?.rule),
+  guardians: () => guardianNames().map((n) => ({ name: n, key: K[n].publicKey(), on: n === guardianName })), setGuardian: (n) => { guardianName = n; }, tryMode: () => mode, setTryMode: (m) => { mode = m; }, forgetWallet: () => localStorage.removeItem(TRY_STORE) };
 })();
 </script>
 <script>
@@ -979,12 +1026,12 @@ async function refresh() {
     $("stateicon").innerHTML = ICON.hold;
     const total = open.reduce((s, p) => s + BigInt(p.amount), 0n);
     setText("headline", `${open.length === 1 ? "One payment" : open.length + " payments"} on hold, ${xlm(total)} XLM`);
-    setText("subline", "Read the reason before the timer ends. Any guardian can veto; if nobody does, it pays once.");
+    setText("subline", "Read the reason before the timer ends. Any guardian can veto; if nobody does, the payment can be sent once.");
   } else {
     st.className = "state" + (st.classList.contains("changed") ? " changed" : "");
     $("stateicon").innerHTML = ICON.go;
     setText("headline", "Protected. Nothing is waiting.");
-    setText("subline", `The agent pays up to ${xlm(c.threshold)} XLM on its own. Anything larger will show up here first, with its reason and a timer.`);
+    setText("subline", `The agent pays up to ${xlm(c.threshold)} XLM on its own. Anything larger will show up here first, with its reason and a timer. This covers XLM transfers on the agent's rule.`);
   }
 
   document.title = S.frozen ? `Frozen · ${PAGE_TITLE}` : open.length ? `(${open.length}) on hold · ${PAGE_TITLE}` : PAGE_TITLE;
@@ -1138,7 +1185,7 @@ const REFUSAL = {
   4109: "Too many payments on hold. Wait or veto some first.",
   4111: "That amount is under the limit: just pay it.",
   4113: "The agent is frozen. The owner has to unfreeze it first.",
-  4114: "The reason is too long: 140 characters at most.",
+  4114: "The reason is too long: 140 bytes at most.",
   3016: "That key is not on the payment rule, so the smart account refused it.",
   4116: "That recipient isn't on this rule's own allowlist.",
   4117: "That would go over this rule's own daily budget.",
@@ -1219,11 +1266,12 @@ function updateGuide() {
     const names = new Set(S.feed.map((f) => f.name));
     for (const [k, g] of Object.entries(GUIDE)) if (g.seen?.(names)) guideDone.add(k);
   }
-  const key = [...guideDone].sort().join();
+  const first = isKeyless() && !guideDone.has("keyless") ? "keyless" : null;
+  const key = [...guideDone].sort().join() + "|" + first;
   if (key === guideKey && guideKey) return;
-  guideKey = key || "none";
+  guideKey = key;
   localStorage.setItem(GUIDE_STORE, JSON.stringify([...guideDone]));
-  const now = Object.keys(GUIDE).find((k) => !guideDone.has(k));
+  const now = first ?? Object.keys(GUIDE).find((k) => !guideDone.has(k));
   for (const li of $("guide").children) {
     const k = li.dataset.step;
     li.className = guideDone.has(k) ? "done" : k === now ? "now" : "";
@@ -1236,7 +1284,7 @@ async function goTo(k) {
   if (tryMode() !== m) await showMode(m);
   setRole(g.role);
   if (g.preset) { [$("amt").value, $("memo").value] = PRESETS[g.preset]; syncForm(); }
-  const el = m === "keyless" && !hasKeyless() ? $("createkeyless") : document.querySelector(g.target);
+  const el = !hasAccount(m) ? $(m === "keyless" ? "createkeyless" : "createnormal") : document.querySelector(g.target);
   el.scrollIntoView({ block: "center", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
   el.focus?.({ preventScroll: true });
 }
@@ -1244,7 +1292,7 @@ async function goTo(k) {
 // ---------- normal / keyless ----------
 const MODE_TEXT = {
   normal: "The agent's key can pay small amounts by itself. Larger payments wait for a veto.",
-  keyless: "A second account of yours. Its payment rule has no signers, so the agent's key cannot pay: it can only announce payments. Your owner key still controls the account, so keep that one offline in real use.",
+  keyless: "A separate account of yours. Its payment rule has no signers, so the agent's key cannot pay: it can only announce payments. Your owner key still controls the account, so keep that one offline in real use.",
 };
 const KEYLESS_NOTE = {
   guardian: "You are a guardian. Veto an announced payment, or freeze the rule. You can never make one.",
@@ -1252,6 +1300,7 @@ const KEYLESS_NOTE = {
   owner: "You own the account. Yours is the only key with power over it, and it is not part of paying.",
 };
 const isKeyless = () => tryMode() === "keyless";
+const hasAccount = (m) => (m === "keyless" ? hasKeyless() : hasNormal());
 
 /** Runs at the end of every refresh(): what reads differently in keyless mode. */
 function afterRefresh() {
@@ -1279,7 +1328,8 @@ function showMode(m) {
   document.querySelectorAll("[data-mode]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.mode === m)));
   $("modenote").textContent = MODE_TEXT[m];
   $("needkeyless").hidden = m !== "keyless" || hasKeyless();
-  $("modebody").hidden = m === "keyless" && !hasKeyless();
+  $("neednormal").hidden = m !== "normal" || hasNormal();
+  $("modebody").hidden = !hasAccount(m);
   // Forget what the other account had on screen.
   S = null; pendingKey = ""; storyKey = ""; historyKey = ""; lastMood = "";
   vetoedNow.clear(); shownCards.clear(); storySeen.clear();
@@ -1290,41 +1340,65 @@ function showMode(m) {
   $("pending").innerHTML = `<div class="empty">Loading…</div>`;
   $("story").innerHTML = "";
   setRole(role);
-  return refresh();
+  renderSigners();
+  updateGuide();
+  return hasAccount(m) ? refresh() : undefined;
+}
+/** Either guardian can veto or freeze alone: pick which one signs. */
+function renderSigners() {
+  const list = guardians();
+  $("signas").hidden = role !== "guardian" || list.length < 2;
+  $("signas").innerHTML = "Sign as " + list.map((g, i) =>
+    `<button type="button" data-guardian="${g.name}" aria-pressed="${g.on}">Guardian ${i + 1} <small>${short(g.key)}</small></button>`).join("");
 }
 
 // ---------- long jobs with visible steps ----------
 async function withSteps(btn, listId, failId, job) {
   const items = [...$(listId).children];
-  btn.disabled = true;
+  const all = btn.closest("section").querySelectorAll("button");
+  all.forEach((b) => (b.disabled = true));
   $(failId).textContent = "";
   $(listId).hidden = false;
+  $(listId).scrollIntoView({ block: "nearest" });
   const step = (n) => items.forEach((li, i) => (li.className = i < n ? "done" : i === n ? "doing" : ""));
   try {
     await job(step);
     return true;
   } catch (e) {
     console.error(e);
-    $(failId).textContent = `That did not work: ${e.message}. Testnet may be busy: try again.`;
+    $(failId).textContent = `That did not work: ${e.message}. Testnet may be busy: try again. Meanwhile, you can `;
+    $(failId).append(Object.assign(document.createElement("a"), { href: "live.html", textContent: "watch our demo account" }), ".");
     return false;
   } finally {
-    btn.disabled = false;
+    all.forEach((b) => (b.disabled = false));
     $(listId).hidden = true;
     step(-1);
   }
 }
 async function enter() {
   document.body.classList.add("ready");
-  await showMode(location.hash === "#keyless" ? "keyless" : "normal");
+  await showMode(location.hash === "#keyless" || !hasNormal() ? "keyless" : "normal");
 }
 $("create").addEventListener("click", async () => {
   if (await withSteps($("create"), "steps", "createfail", createWallet)) { await enter(); scrollTo(0, 0); }
 });
+$("startkeyless").addEventListener("click", async () => {
+  if (await withSteps($("startkeyless"), "sksteps", "createfail", createKeyless)) {
+    role = "agent";
+    document.body.classList.add("ready");
+    await showMode("keyless");
+    scrollTo(0, 0);
+  }
+});
+$("createnormal").addEventListener("click", async () => {
+  if (await withSteps($("createnormal"), "nsteps", "nfail", createWallet)) await showMode("normal");
+});
+if (location.hash === "#keyless") { $("startkeyless").classList.add("go"); $("create").classList.remove("go"); }
 $("createkeyless").addEventListener("click", async () => {
   if (await withSteps($("createkeyless"), "ksteps", "kfail", createKeyless)) { role = "agent"; await showMode("keyless"); }
 });
 $("restart").addEventListener("click", () => {
-  if (!confirm("Forget these test wallets and create new ones? Their test keys are deleted from this browser.")) return;
+  if (!confirm("Forget these test wallets and create new ones? Their test keys are deleted from this browser. The accounts stay on testnet, but nobody will be able to use them.")) return;
   forgetWallet();
   localStorage.removeItem(GUIDE_STORE);
   location.reload();
@@ -1347,7 +1421,8 @@ document.addEventListener("click", (e) => {
   const b = e.target.closest("button");
   if (!b) return;
   if (b.dataset.go) return goTo(b.dataset.go);
-  if (b.dataset.try === "signed") { guideDone.add("keyless"); updateGuide(); }
+  if (b.dataset.guardian) { setGuardian(b.dataset.guardian); return renderSigners(); }
+  if (b.dataset.role) renderSigners();
   if (b.dataset.mode) return showMode(b.dataset.mode);
   if (b.dataset.api) return buy(b.dataset.api, b);
   const amount = Number($("amt").value);
@@ -1356,7 +1431,8 @@ document.addEventListener("click", (e) => {
     case "drill": return go("drill", {}, "15 XLM left before the freeze, then the next payment was refused (#4113). Now replace the key as the Owner, then unfreeze");
     case "rotate": return go("rotate", {}, "Agent key replaced: the new key is on the rule, the leaked one is off");
     case "oldkey": return go("oldkey", {}, "Paid");
-    case "signed": return go("signed", {}, "Paid");
+    // The step counts only once the contract has refused the agent's key.
+    case "signed": return go("signed", {}, "Paid").then((r) => { if (r?.code === 3016) { guideDone.add("keyless"); updateGuide(); } });
     case "unsigned": return go("unsigned", {}, "Paid");
     case "stranger": return go("proposeStranger", { amount, memo: $("memo").value }, "Proposed");
   }

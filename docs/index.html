@@ -156,7 +156,7 @@
   <header class="hero">
     <div>
       <h1>Your agent pays. You hold the veto.</h1>
-      <p class="lead">A spending limit decides how much an AI agent may spend; an allowlist decides to whom. Neither lets a human stop one bad payment before it leaves. Veto Window adds that moment, enforced on chain by the smart account itself.</p>
+      <p class="lead">A spending limit decides how much an AI agent may spend; an allowlist decides to whom. Neither lets a human stop one bad payment before it leaves. Veto Window is a policy for OpenZeppelin smart accounts that adds that moment, enforced on chain.</p>
       <div class="ctas">
         <a class="btn primary" href="try.html">Try it on testnet</a>
         <a class="btn ghost" href="live.html">Watch our demo account</a>
@@ -178,11 +178,11 @@
 <main class="wrap">
   <section id="how">
     <p class="kicker">How it works</p>
-    <h2>The agent keeps its autonomy. Large payments get an undo window.</h2>
+    <h2>The agent keeps its autonomy. Large payments wait for a veto.</h2>
     <ol class="steps">
       <li><h3>Small amounts go out at once</h3><p>Up to a threshold the agent pays by itself, still inside OpenZeppelin's daily limit and allowlist.</p></li>
       <li><h3>Larger ones wait in public</h3><p>The agent must propose the payment first, with a reason. It waits on chain for a delay, longer for bigger amounts.</p></li>
-      <li><h3>Any guardian can veto it</h3><p>Up to five guardians watch. One veto deletes the payment. If nobody objects, it pays once, exactly as announced.</p></li>
+      <li><h3>Any guardian can veto it</h3><p>Up to five guardians watch. One veto deletes the payment. If nobody objects, it can be sent once, exactly as announced. It does not send itself: the agent does, after the wait.</p></li>
     </ol>
 
     <table>
@@ -205,7 +205,7 @@
         <span class="badge">Experimental · branch zero-keys</span>
         <h2>Keyless mode: no key can move money on that rule.</h2>
         <p>On a rule with no signers at all, nobody's signature can move funds, not the agent's and not anyone's. The smart account authorizes a payment only when its proposal has matured and nobody vetoed it. Once matured, anyone can submit it, because it can only go to the proposed recipient, for the proposed amount, once.</p>
-        <p>On testnet: <a href="https://stellar.expert/explorer/testnet/tx/bd4823262e768b76fc2e1d1f5e896664e20bdd7f5f9fb895cc13d4ed7a36d863">20 XLM paid with no signature from the account</a>, <a href="https://stellar.expert/explorer/testnet/tx/e173e4a9ead0362dd574f778a21c56160143760c8f0fccff6f00e349ad35b5cf">an injected 90 XLM vetoed</a>, and an 85 XLM payment nobody vetoed refused by the daily budget. Run it with <code>npm run keyless</code>; see the <a href="https://github.com/Alan021011/veto-window/tree/zero-keys">zero-keys branch</a>.</p>
+        <p>On testnet: <a href="https://stellar.expert/explorer/testnet/tx/bd4823262e768b76fc2e1d1f5e896664e20bdd7f5f9fb895cc13d4ed7a36d863">20 XLM paid with no signature from the account</a>, <a href="https://stellar.expert/explorer/testnet/tx/e173e4a9ead0362dd574f778a21c56160143760c8f0fccff6f00e349ad35b5cf">an injected 90 XLM vetoed</a>, and an 85 XLM payment nobody vetoed refused by the daily budget. Run it with <code>npm run keyless</code>; see the <a href="https://github.com/Alan021011/veto-window/tree/zero-keys">zero-keys branch</a>, which has 62 unit tests of its own.</p>
         <p><a class="btn light" href="try.html#keyless">Try keyless mode yourself</a></p>
       </div>
       <ul>
@@ -224,7 +224,7 @@
     <div class="cols2">
       <div class="prose">
         <p>The agent pays from an OpenZeppelin smart account. Its key sits on one rule, for one token, with three policies: <b>spending_limit</b> (a daily budget), <b>recipient_guard</b> (approved merchants only) and <b>Veto Window</b>.</p>
-        <p>Other agent wallets ask a human to approve restricted actions up front. Veto Window takes the opposite default: the agent is never blocked, large payments just wait, and a human only acts to say no.</p>
+        <p>Many agent wallets ask a human to approve restricted actions up front. Veto Window takes the opposite default: the agent keeps paying small amounts by itself, large payments wait, and a human only acts to say no. In an emergency, a guardian can freeze it.</p>
       </div>
       <div class="prose">
         <p>A guardian can only <b>stop</b> payments, never make or speed one up, and holds no key on the account. The agent can only <b>propose</b>. Only the owner can release early, unfreeze or change the rules.</p>
@@ -242,7 +242,7 @@
         <tr><td>Spending limit</td><td>yes</td><td>no</td><td>it pays, up to the limit</td></tr>
         <tr><td>Recipient allowlist</td><td>yes</td><td>no</td><td>it pays, if the recipient is listed</td></tr>
         <tr><td>Approval before paying (multisig)</td><td>no, it waits for a yes</td><td>yes</td><td>nothing is paid</td></tr>
-        <tr><td><b>Veto Window</b>, next to the first two</td><td><b>yes</b></td><td><b>yes</b>, during the wait</td><td>it pays once, as announced, within the limits</td></tr>
+        <tr><td><b>Veto Window</b>, next to the first two</td><td><b>yes</b></td><td><b>yes</b>, during the wait</td><td>it can be sent once, as announced, within the limits</td></tr>
       </tbody>
     </table></div>
   </section>

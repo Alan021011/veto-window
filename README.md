@@ -9,7 +9,7 @@
 **A time-delay + guardian-veto policy for OpenZeppelin Stellar smart accounts.**
 Small agent payments go through at once. Large ones must be announced first, with a reason, and wait in public while a guardian can cancel them. If the agent key leaks, any guardian can freeze the agent in one call.
 
-**In one minute:** a spending limit decides *how much* an agent may spend; an allowlist decides *to whom*. Neither lets a human stop **one bad payment** before it leaves. Veto Window adds that moment: an undo window, enforced on chain by the smart account itself, with the agent keeping full autonomy for everyday small payments.
+**In one minute:** a spending limit decides *how much* an agent may spend; an allowlist decides *to whom*. Neither lets a human stop **one bad payment** before it leaves. Veto Window is a policy for OpenZeppelin smart accounts that adds that moment: a wait before the money moves, enforced on chain, with the agent still making everyday small payments by itself. After the wait the payment does not send itself; the agent sends it.
 
 > Built for Stellar Hacks: Full Orbit. Testnet only, **not audited**.
 
@@ -63,7 +63,7 @@ sequenceDiagram
 | Multisig / threshold on every payment | yes | yes | n/a | **no** (a human signs everything) |
 | **Veto Window** (next to the two above) | **yes** | **yes** (any guardian, during the wait) | **yes** (`emergency_stop`) | **yes** |
 
-**Who it's for:** teams giving an AI agent (or a bot, or a junior operator) a wallet on Stellar, who want autonomy for small payments and a human "undo window" for large ones — treasuries, payroll bots, agent marketplaces.
+**Who it's for:** teams giving an AI agent (or a bot, or a junior operator) a wallet on Stellar, who want autonomy for small payments and a human veto before large ones leave — treasuries, payroll bots, agent marketplaces.
 
 ### An agent wallet with real limits
 
@@ -78,7 +78,7 @@ This is the "agent wallet with real limits" idea from the Full Orbit idea list, 
 | *added:* a human can stop one bad payment | Veto Window: large payments wait in public with a reason; any guardian can veto |
 | *added:* a leaked key can be stopped and replaced | `emergency_stop` freezes the rule; the owner rotates the key (`npm run attack` does it on testnet) |
 
-Other agent wallets ask a human to approve restricted actions up front. Veto Window takes the opposite default: the agent is not blocked, large payments just wait, and a human only acts to say no. It is a reusable `Policy` contract, so it can be added to any OpenZeppelin smart account next to the policies it already has.
+Many agent wallets ask a human to approve restricted actions up front. Veto Window takes the opposite default: the agent keeps paying small amounts by itself, large payments wait, and a human only acts to say no (or to freeze the agent in an emergency). It is a reusable `Policy` contract, so it can be added to any OpenZeppelin smart account next to the policies it already has.
 
 ## What's in the repo
 
