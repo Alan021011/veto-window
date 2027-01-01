@@ -22,8 +22,21 @@ pub const MAX_DELAY_LEDGERS: u32 = 30 * DAY_IN_LEDGERS;
 pub const MAX_EXPIRY_LEDGERS: u32 = 7 * DAY_IN_LEDGERS;
 /// Open proposals allowed per account and rule.
 pub const MAX_OPEN_PROPOSALS: u32 = 10;
+/// Guardians per account and rule.
+pub const MAX_GUARDIANS: u32 = 5;
+/// Extra delay tiers per account and rule.
+pub const MAX_TIERS: u32 = 5;
 
 // ################## TYPES ##################
+
+/// A larger payment waits longer: amounts strictly above `above` wait at
+/// least `delay_ledgers`.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DelayTier {
+    pub above: i128,
+    pub delay_ledgers: u32,
+}
 
 /// Install parameters (passed as the policy's `install_param`).
 #[contracttype]
@@ -31,12 +44,16 @@ pub const MAX_OPEN_PROPOSALS: u32 = 10;
 pub struct VetoWindowAccountParams {
     /// May call `propose`.
     pub agent: Address,
-    /// May call `cancel`. Must differ from `agent`.
-    pub guardian: Address,
+    /// Any one of them may call `cancel`. 1 to 5 distinct addresses, none
+    /// equal to `agent`.
+    pub guardians: Vec<Address>,
     /// Transfers up to this amount pass without a proposal.
     pub threshold: i128,
-    /// Ledgers a proposal waits before it can execute.
+    /// Ledgers a proposal above the threshold waits before it can execute.
     pub delay_ledgers: u32,
+    /// Optional longer waits for larger amounts (up to 5, `above` strictly
+    /// increasing, delays non-decreasing and at least `delay_ledgers`).
+    pub tiers: Vec<DelayTier>,
     /// Ledgers a matured proposal stays usable.
     pub expiry_ledgers: u32,
 }
@@ -48,9 +65,10 @@ pub struct Config {
     /// The token contract the rule is scoped to.
     pub token: Address,
     pub agent: Address,
-    pub guardian: Address,
+    pub guardians: Vec<Address>,
     pub threshold: i128,
     pub delay_ledgers: u32,
+    pub tiers: Vec<DelayTier>,
     pub expiry_ledgers: u32,
 }
 
@@ -59,11 +77,23 @@ impl Config {
         Config {
             token,
             agent: p.agent.clone(),
-            guardian: p.guardian.clone(),
+            guardians: p.guardians.clone(),
             threshold: p.threshold,
             delay_ledgers: p.delay_ledgers,
+            tiers: p.tiers.clone(),
             expiry_ledgers: p.expiry_ledgers,
         }
+    }
+
+    /// The wait for a proposal of `amount`: the longest tier it exceeds.
+    pub fn delay_for(&self, amount: i128) -> u32 {
+        let mut delay = self.delay_ledgers;
+        for tier in self.tiers.iter() {
+            if amount > tier.above && tier.delay_ledgers > delay {
+                delay = tier.delay_ledgers;
+            }
+        }
+        delay
     }
 }
 
@@ -111,6 +141,8 @@ pub enum VetoWindowError {
     ProposalNotFound = 4110,
     /// `propose` for an amount that needs no proposal.
     BelowThreshold = 4111,
+    /// `cancel` by an address that is not one of the guardians.
+    NotGuardian = 4112,
 }
 
 // ################## EVENTS ##################
@@ -137,6 +169,18 @@ pub struct Cancelled {
     #[topic]
     pub context_rule_id: u32,
     pub id: u64,
+    pub guardian: Address,
+}
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ApprovedEarly {
+    #[topic]
+    pub smart_account: Address,
+    #[topic]
+    pub context_rule_id: u32,
+    pub id: u64,
+    pub unlock_ledger: u32,
 }
 
 #[contractevent]
@@ -204,8 +248,14 @@ pub fn emit_proposed(e: &Env, a: &Address, rule: u32, p: &Pending) {
     .publish(e);
 }
 
-pub fn emit_cancelled(e: &Env, a: &Address, rule: u32, p: &Pending) {
-    Cancelled { smart_account: a.clone(), context_rule_id: rule, id: p.id }.publish(e);
+pub fn emit_cancelled(e: &Env, a: &Address, rule: u32, p: &Pending, guardian: &Address) {
+    Cancelled { smart_account: a.clone(), context_rule_id: rule, id: p.id, guardian: guardian.clone() }
+        .publish(e);
+}
+
+pub fn emit_approved_early(e: &Env, a: &Address, rule: u32, p: &Pending) {
+    ApprovedEarly { smart_account: a.clone(), context_rule_id: rule, id: p.id, unlock_ledger: p.unlock_ledger }
+        .publish(e);
 }
 
 pub fn emit_executed(e: &Env, a: &Address, rule: u32, p: &Pending) {
@@ -327,7 +377,7 @@ pub fn add_pending(
     e.storage().persistent().set(&id_key, &(id + 1));
     bump(e, &id_key);
 
-    let unlock_ledger = now + config.delay_ledgers;
+    let unlock_ledger = now + config.delay_for(amount);
     let pending = Pending {
         id,
         to: to.clone(),
@@ -343,6 +393,29 @@ pub fn add_pending(
 
     open.push_back(id);
     set_open(e, a, rule, &open);
+    pending
+}
+
+/// Owner fast-track: an open proposal becomes executable now. Its expiry
+/// ledger does not move.
+pub fn approve_now(e: &Env, a: &Address, rule: u32, id: u64) -> Pending {
+    if !get_open(e, a, rule).contains(id) {
+        panic_with_error!(e, VetoWindowError::ProposalNotFound)
+    }
+    let key = pending_key(a, rule, id);
+    let mut pending: Pending = e
+        .storage()
+        .persistent()
+        .get(&key)
+        .unwrap_or_else(|| panic_with_error!(e, VetoWindowError::ProposalNotFound));
+    let now = e.ledger().sequence();
+    if now > pending.expiry_ledger {
+        panic_with_error!(e, VetoWindowError::ProposalExpired)
+    }
+    if pending.unlock_ledger > now {
+        pending.unlock_ledger = now;
+        e.storage().persistent().set(&key, &pending);
+    }
     pending
 }
 

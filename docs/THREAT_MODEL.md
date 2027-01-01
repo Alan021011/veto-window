@@ -1,4 +1,4 @@
-# Veto Window: design and threat model (draft v0.1)
+# Veto Window: design and threat model (v0.2)
 
 ## What it is
 
@@ -26,7 +26,9 @@ The agent's context rule is scoped to one token contract (for example testnet US
 | Large payment, 2 | agent | `token.transfer(account, to, amount)` after `unlock` | `enforce` finds a matured, uncancelled entry with the same `to` and `amount`, **consumes it**, lets it through |
 | No matching entry, too early or expired | anyone | `token.transfer(...)` | `enforce` panics: refused |
 
-The rule is simple: **the guardian can only remove a payment, never add or speed one up.** The agent can only propose: it can't cancel, shorten the wait or change parameters.
+The rule is simple: **a guardian can only remove a payment, never add or speed one up.** The agent can only propose: it can't cancel, shorten the wait or change parameters. Only the owner (the account's admin rule) can fast-track a proposal it has checked, or change parameters.
+
+v0.2 additions: several guardians (any one can veto), owner fast-track (`approve`), and delay tiers (bigger amounts wait longer). See T16–T18.
 
 ## Assets
 
@@ -62,6 +64,9 @@ The rule is simple: **the guardian can only remove a payment, never add or speed
 | T13 | An old matured approval used much later, when circumstances changed | it lapses after `expiry_ledgers` | yes |
 | T14 | One account's proposals used by another account sharing the policy | storage keys include the account and the rule id | yes |
 | T15 | The pending entry's storage expires (Soroban TTL) and something odd happens | entries live in persistent storage with a TTL bump past their expiry; a missing entry always means refused | yes |
+| T16 | One guardian is asleep, offline or lost its key | up to 5 guardians; any one of them can veto; none of them can propose, approve or change anything; the list is validated (non-empty, distinct, never the agent) | yes |
+| T17 | A fast-track path becomes a bypass | only the smart account itself (its admin rule) can `approve`; the agent rule is scoped to the token contract, so the agent cannot authorize a call to the policy; fast-track never extends the expiry and the payment is still single-use and exact | yes |
+| T18 | A very large payment gets the same short wait as a medium one | optional delay tiers: amounts above each tier wait at least that tier's delay; tiers must increase and never be shorter than the base delay | yes |
 
 ## Out of scope (stated in the README)
 

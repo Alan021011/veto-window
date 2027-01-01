@@ -24,6 +24,7 @@ const ERRORS = {
 const owner = keypair(state.identities.owner.name);
 const agent = keypair(state.identities.agent.name);
 const guardian = keypair(state.identities.guardian.name);
+const guardian2 = keypair(state.identities.guardian2.name);
 const shop = state.identities.shop.address;
 const stranger = state.identities.guardian.address; // not on the allowlist
 
@@ -49,6 +50,13 @@ async function agentPays(label, to, xlm, expected) {
   }
 }
 
+async function cancel(label, g, id) {
+  const r = await invoke(g, C.veto_window_policy, "cancel",
+    [addr(C.smart_account), u32(RULE), addr(g.publicKey()), u64(id)], { signers: [g] });
+  console.log(`   ${label}: guardian ${g.publicKey().slice(0, 5)}… vetoes id ${id}  ${EXPLORER}/tx/${r.hash}`);
+  log.push({ step: label, outcome: "vetoed", id: Number(id), guardian: g.publicKey(), tx: r.hash });
+}
+
 async function propose(label, xlm) {
   const r = await invoke(agent, C.veto_window_policy, "propose",
     [addr(C.smart_account), u32(RULE), addr(shop), i128(XLM(xlm))], { signers: [agent] });
@@ -62,7 +70,8 @@ async function propose(label, xlm) {
 async function main() {
   const p = state.params;
   console.log(`Smart account ${C.smart_account}`);
-  console.log(`Agent rule ${RULE}: spending_limit ${p.spendingLimit} XLM/day, allowlist [shop], veto_window threshold ${p.threshold} XLM, delay ${p.delayLedgers} ledgers\n`);
+  console.log(`Agent rule ${RULE}: spending_limit ${p.spendingLimit} XLM/day, allowlist [shop], veto_window threshold ${p.threshold} XLM,`);
+  console.log(`  delay ${p.delayLedgers} ledgers (${p.tierDelayLedgers} above ${p.tierAbove} XLM), 2 guardians\n`);
 
   console.log("1. A small payment passes at once");
   await agentPays("1a small payment to the shop", shop, 5, null);
@@ -73,10 +82,7 @@ async function main() {
 
   console.log("\n3. Propose -> guardian vetoes -> refused");
   const vetoed = await propose("3a", 50);
-  const c = await invoke(guardian, C.veto_window_policy, "cancel",
-    [addr(C.smart_account), u32(RULE), u64(vetoed.id)], { signers: [guardian] });
-  console.log(`   3b: guardian cancels id ${vetoed.id}  ${EXPLORER}/tx/${c.hash}`);
-  log.push({ step: "3b guardian cancels", outcome: "cancelled", id: Number(vetoed.id), tx: c.hash });
+  await cancel("3b first guardian", guardian, vetoed.id);
   await agentPays("3c large payment after the veto", shop, 50, 4106);
 
   console.log("\n4. Propose -> wait -> executes once");
@@ -87,6 +93,22 @@ async function main() {
   console.log("");
   await agentPays("4c large payment after the wait", shop, 50, null);
   await agentPays("4d same payment again (proposal was consumed)", shop, 50, 4106);
+
+  console.log("\n5. Owner fast-track: an urgent payment the owner has checked");
+  const urgent = await propose("5a", 40);
+  const a = await invoke(owner, C.veto_window_policy, "approve",
+    [addr(C.smart_account), u32(RULE), u64(urgent.id)],
+    { smartAccount: { account: C.smart_account, verifier: C.ed25519_verifier, signer: owner, ruleIds: [0] } });
+  console.log(`   5b: owner approves id ${urgent.id} (admin rule)  ${EXPLORER}/tx/${a.hash}`);
+  log.push({ step: "5b owner approves", outcome: "approved", id: Number(urgent.id), tx: a.hash });
+  await agentPays("5c large payment right after the approval", shop, 40, null);
+
+  console.log(`\n6. Bigger amounts wait longer, and any guardian can veto`);
+  const big = await propose("6a", 150);
+  const now = (await server.getLatestLedger()).sequence;
+  console.log(`   150 XLM is above the ${p.tierAbove} XLM tier: it waits ~${big.unlock - now} ledgers instead of ${p.delayLedgers}`);
+  await cancel("6b second guardian", guardian2, big.id);
+  await agentPays("6c payment after the second guardian's veto", shop, 150, 4106);
 
   const out = { network: state.network, contracts: C, agent_rule_id: RULE, params: p,
     finished_at_ledger: (await server.getLatestLedger()).sequence, steps: log };

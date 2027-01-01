@@ -6,7 +6,8 @@
 // Identities (created and funded with friendbot if missing), override with env vars:
 //   VW_OWNER (default vw-owner)       admin key of the smart account, pays fees
 //   VW_AGENT (default vw-agent)       the AI agent's key
-//   VW_GUARDIAN (default vw-guardian) may veto large payments
+//   VW_GUARDIAN (default vw-guardian)     first guardian: may veto large payments
+//   VW_GUARDIAN2 (default vw-guardian2)   second guardian: may veto too
 //   VW_SHOP (default vw-shop)         the only allowed recipient
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -22,17 +23,20 @@ const names = {
   owner: process.env.VW_OWNER ?? "vw-owner",
   agent: process.env.VW_AGENT ?? "vw-agent",
   guardian: process.env.VW_GUARDIAN ?? "vw-guardian",
+  guardian2: process.env.VW_GUARDIAN2 ?? "vw-guardian2",
   shop: process.env.VW_SHOP ?? "vw-shop",
 };
 
-// Demo parameters (XLM amounts). Delay is short on purpose: 12 ledgers ~ 1 minute.
+// Demo parameters (XLM amounts). Delays are short on purpose: 12 ledgers ~ 1 minute.
 export const PARAMS = {
   threshold: 10, // payments up to 10 XLM pass at once
   delayLedgers: 12, // larger ones wait ~1 minute (the contract's minimum)
+  tierAbove: 100, // payments above 100 XLM ...
+  tierDelayLedgers: 36, // ... wait ~3 minutes
   expiryLedgers: 720, // and stay usable ~1 hour after that
-  spendingLimit: 200, // OpenZeppelin spending_limit: 200 XLM per day
+  spendingLimit: 500, // OpenZeppelin spending_limit: 500 XLM per day
   periodLedgers: 17280,
-  accountFunding: 200, // XLM moved into the smart account (the demo spends 105)
+  accountFunding: 400, // XLM moved into the smart account (demo + agent spend ~135)
 };
 
 function ensureIdentity(name) {
@@ -57,6 +61,7 @@ async function main() {
   const owner = keypair(names.owner);
   const agent = keypair(names.agent);
   const guardian = keypair(names.guardian);
+  const guardian2 = keypair(names.guardian2);
   const shop = keypair(names.shop);
 
   const partialPath = path.join(here, ".partial.json");
@@ -96,8 +101,9 @@ async function main() {
       agent: addr(agent.publicKey()),
       delay_ledgers: u32(PARAMS.delayLedgers),
       expiry_ledgers: u32(PARAMS.expiryLedgers),
-      guardian: addr(guardian.publicKey()),
+      guardians: vec([addr(guardian.publicKey()), addr(guardian2.publicKey())]),
       threshold: i128(XLM(PARAMS.threshold)),
+      tiers: vec([struct({ above: i128(XLM(PARAMS.tierAbove)), delay_ledgers: u32(PARAMS.tierDelayLedgers) })]),
     })],
   ]);
   const added = await invoke(owner, account, "add_context_rule", [

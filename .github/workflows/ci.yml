@@ -1,0 +1,36 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  contracts:
+    runs-on: ubuntu-latest
+    env:
+      # soroban-sdk 30 refuses to build unless it is told which Stellar CLI drives
+      # the build; the released wasm is built with `stellar contract build` 30.0.1.
+      STELLAR_CLI_VERSION: "30.0.1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32v1-none
+      - uses: Swatinem/rust-cache@v2
+      - name: Unit tests (threats T1-T15)
+        run: cargo test -p veto-window
+      - name: Build all contracts to wasm
+        run: cargo build --workspace --target wasm32v1-none --release
+
+  demo-scripts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install and syntax-check the demo scripts
+        working-directory: demo
+        run: |
+          npm ci
+          for f in *.mjs; do node --check "$f"; done

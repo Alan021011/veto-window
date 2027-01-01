@@ -35,6 +35,7 @@ const ERRORS = {
   4109: "Too many open proposals (Veto Window)",
   4110: "Proposal not found (Veto Window)",
   4111: "Amount is below the threshold: just pay it (Veto Window)",
+  4112: "Not one of the guardians (Veto Window)",
 };
 
 // ---------- event watcher ----------
@@ -95,7 +96,12 @@ const actions = {
   cancel: ({ id }) =>
     run(`Guardian vetoes #${id}`, () =>
       invoke(guardian, C.veto_window_policy, "cancel",
-        [addr(C.smart_account), u32(RULE), u64(id)], { signers: [guardian] })),
+        [addr(C.smart_account), u32(RULE), addr(guardian.publicKey()), u64(id)], { signers: [guardian] })),
+  approve: ({ id }) =>
+    run(`Owner fast-tracks #${id}`, () =>
+      invoke(owner, C.veto_window_policy, "approve",
+        [addr(C.smart_account), u32(RULE), u64(id)],
+        { smartAccount: { account: C.smart_account, verifier: C.ed25519_verifier, signer: owner, ruleIds: [0] } })),
 };
 
 async function snapshot() {
@@ -117,7 +123,7 @@ createServer(async (req, res) => {
   try {
     if (req.method === "GET" && req.url === "/") return send(res, 200, html(), "text/html");
     if (req.method === "GET" && req.url === "/api/state") return send(res, 200, JSON.stringify(await snapshot()));
-    const m = /^\/api\/(pay|propose|cancel)$/.exec(req.url);
+    const m = /^\/api\/(pay|propose|cancel|approve)$/.exec(req.url);
     if (req.method === "POST" && m) {
       const body = JSON.parse((await readBody(req)) || "{}");
       const out = await actions[m[1]](body);

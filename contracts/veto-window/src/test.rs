@@ -17,8 +17,8 @@ use soroban_sdk::{
 use stellar_accounts::smart_account::{ContextRule, ContextRuleType, Signer};
 
 use crate::{
-    storage::{VetoWindowStorageKey, MAX_OPEN_PROPOSALS, MIN_DELAY_LEDGERS},
-    VetoWindow, VetoWindowAccountParams, VetoWindowClient, VetoWindowError,
+    storage::{VetoWindowStorageKey, MAX_GUARDIANS, MAX_OPEN_PROPOSALS, MIN_DELAY_LEDGERS},
+    DelayTier, VetoWindow, VetoWindowAccountParams, VetoWindowClient, VetoWindowError,
 };
 
 #[contract]
@@ -91,9 +91,10 @@ impl F {
     fn params(&self) -> VetoWindowAccountParams {
         VetoWindowAccountParams {
             agent: self.agent.clone(),
-            guardian: self.guardian.clone(),
+            guardians: vec![&self.e, self.guardian.clone()],
             threshold: THRESHOLD,
             delay_ledgers: DELAY,
+            tiers: Vec::new(&self.e),
             expiry_ledgers: EXPIRY,
         }
     }
@@ -239,11 +240,11 @@ fn t2_shorter_delay_does_not_speed_up_open_proposals() {
 fn t3_cancelled_proposal_never_executes() {
     let f = F::installed();
     let id = f.propose(&f.shop, BIG);
-    f.c.cancel(&f.account, &RULE_ID, &id);
+    f.c.cancel(&f.account, &RULE_ID, &f.guardian, &id);
     f.advance(DELAY);
     assert_eq!(f.pay(&f.shop, BIG), Err(err(VetoWindowError::NoMatchingProposal)));
     assert_eq!(
-        f.c.try_cancel(&f.account, &RULE_ID, &id),
+        f.c.try_cancel(&f.account, &RULE_ID, &f.guardian, &id),
         Err(Ok(err(VetoWindowError::ProposalNotFound)))
     );
 }
@@ -252,7 +253,7 @@ fn t3_cancelled_proposal_never_executes() {
 fn t3_ids_are_monotonic_even_across_reinstall() {
     let f = F::installed();
     assert_eq!(f.propose(&f.shop, BIG), 0);
-    f.c.cancel(&f.account, &RULE_ID, &0);
+    f.c.cancel(&f.account, &RULE_ID, &f.guardian, &0);
     assert_eq!(f.propose(&f.shop, BIG), 1);
     f.c.uninstall(&f.rule, &f.account);
     f.c.install(&f.params(), &f.rule, &f.account);
@@ -264,8 +265,15 @@ fn t3_ids_are_monotonic_even_across_reinstall() {
 fn t3_agent_cannot_cancel() {
     let f = F::installed();
     let id = f.propose(&f.shop, BIG);
-    f.only_auth(&f.agent, "cancel", (f.account.clone(), RULE_ID, id).into_val(&f.e));
-    assert_eq!(f.c.try_cancel(&f.account, &RULE_ID, &id), Err(Ok(auth_error())));
+    // Naming itself as guardian: not one.
+    f.only_auth(&f.agent, "cancel", (f.account.clone(), RULE_ID, f.agent.clone(), id).into_val(&f.e));
+    assert_eq!(
+        f.c.try_cancel(&f.account, &RULE_ID, &f.agent, &id),
+        Err(Ok(err(VetoWindowError::NotGuardian)))
+    );
+    // Naming the real guardian without its signature: auth fails.
+    f.only_auth(&f.agent, "cancel", (f.account.clone(), RULE_ID, f.guardian.clone(), id).into_val(&f.e));
+    assert_eq!(f.c.try_cancel(&f.account, &RULE_ID, &f.guardian, &id), Err(Ok(auth_error())));
 }
 
 // ---------- T4: one approval used twice ----------
@@ -345,7 +353,7 @@ fn t6_only_the_account_can_uninstall() {
 fn t6_agent_and_guardian_must_differ() {
     let f = F::new();
     let mut p = f.params();
-    p.guardian = p.agent.clone();
+    p.guardians = vec![&f.e, p.agent.clone()];
     assert_eq!(
         f.c.try_install(&p, &f.rule, &f.account),
         Err(Ok(err(VetoWindowError::InvalidParams)))
@@ -371,8 +379,11 @@ fn t7_stranger_cannot_propose_or_cancel() {
     let args: Vec<Val> = (f.account.clone(), RULE_ID, to.clone(), BIG).into_val(&f.e);
     f.only_auth(&f.mallory, "propose", args);
     assert_eq!(f.c.try_propose(&f.account, &RULE_ID, &to, &BIG), Err(Ok(auth_error())));
-    f.only_auth(&f.mallory, "cancel", (f.account.clone(), RULE_ID, id).into_val(&f.e));
-    assert_eq!(f.c.try_cancel(&f.account, &RULE_ID, &id), Err(Ok(auth_error())));
+    f.only_auth(&f.mallory, "cancel", (f.account.clone(), RULE_ID, f.mallory.clone(), id).into_val(&f.e));
+    assert_eq!(
+        f.c.try_cancel(&f.account, &RULE_ID, &f.mallory, &id),
+        Err(Ok(err(VetoWindowError::NotGuardian)))
+    );
 }
 
 // ---------- T8: guardian key lost -> owner sets a new guardian ----------
@@ -382,11 +393,17 @@ fn t8_owner_can_replace_the_guardian() {
     let f = F::installed();
     let new_guardian = Address::generate(&f.e);
     let mut p = f.params();
-    p.guardian = new_guardian.clone();
+    p.guardians = vec![&f.e, new_guardian.clone()];
     f.c.set_params(&f.account, &RULE_ID, &p);
     let id = f.propose(&f.shop, BIG);
-    f.only_auth(&new_guardian, "cancel", (f.account.clone(), RULE_ID, id).into_val(&f.e));
-    f.c.cancel(&f.account, &RULE_ID, &id);
+    // The old (lost) guardian is out.
+    assert_eq!(
+        f.c.try_cancel(&f.account, &RULE_ID, &f.guardian, &id),
+        Err(Ok(err(VetoWindowError::NotGuardian)))
+    );
+    let args: Vec<Val> = (f.account.clone(), RULE_ID, new_guardian.clone(), id).into_val(&f.e);
+    f.only_auth(&new_guardian, "cancel", args);
+    f.c.cancel(&f.account, &RULE_ID, &new_guardian, &id);
     assert_eq!(f.c.get_pending(&f.account, &RULE_ID).len(), 0);
 }
 
@@ -535,7 +552,7 @@ fn t14_cancel_is_scoped_to_account() {
     f.c.install(&f.params(), &f.rule, &other);
     let id = f.propose(&f.shop, BIG);
     assert_eq!(
-        f.c.try_cancel(&other, &RULE_ID, &id),
+        f.c.try_cancel(&other, &RULE_ID, &f.guardian, &id),
         Err(Ok(err(VetoWindowError::ProposalNotFound)))
     );
     assert_eq!(f.c.get_pending(&f.account, &RULE_ID).len(), 1);
@@ -561,4 +578,147 @@ fn t15_missing_entry_means_refused() {
     let key = VetoWindowStorageKey::Pending(f.account.clone(), RULE_ID, id);
     f.e.as_contract(&f.policy, || f.e.storage().persistent().remove(&key));
     assert_eq!(f.pay(&f.shop, BIG), Err(err(VetoWindowError::NoMatchingProposal)));
+}
+
+// ---------- T16: several guardians ----------
+
+#[test]
+fn t16_any_guardian_can_veto() {
+    let f = F::installed();
+    let second = Address::generate(&f.e);
+    let mut p = f.params();
+    p.guardians = vec![&f.e, f.guardian.clone(), second.clone()];
+    f.c.set_params(&f.account, &RULE_ID, &p);
+    let a = f.propose(&f.shop, BIG);
+    let b = f.propose(&f.shop, BIG);
+    f.c.cancel(&f.account, &RULE_ID, &f.guardian, &a);
+    f.c.cancel(&f.account, &RULE_ID, &second, &b);
+    assert_eq!(f.c.get_pending(&f.account, &RULE_ID).len(), 0);
+}
+
+#[test]
+fn t16_guardian_list_is_validated() {
+    let f = F::new();
+    let g = Address::generate(&f.e);
+    let mut p = f.params();
+    let bad = [
+        Vec::new(&f.e),                                  // none
+        vec![&f.e, g.clone(), g.clone()],                // duplicate
+        vec![&f.e, g.clone(), f.agent.clone()],          // includes the agent
+        Vec::from_iter(&f.e, (0..=MAX_GUARDIANS).map(|_| Address::generate(&f.e))), // too many
+    ];
+    for guardians in bad {
+        p.guardians = guardians;
+        assert_eq!(
+            f.c.try_install(&p, &f.rule, &f.account),
+            Err(Ok(err(VetoWindowError::InvalidParams)))
+        );
+    }
+}
+
+// ---------- T17: owner fast-track ----------
+
+#[test]
+fn t17_owner_can_fast_track_a_proposal() {
+    let f = F::installed();
+    let id = f.propose(&f.shop, BIG);
+    let expiry = f.c.get_pending(&f.account, &RULE_ID).get(0).unwrap().expiry_ledger;
+    f.only_auth(&f.account, "approve", (f.account.clone(), RULE_ID, id).into_val(&f.e));
+    f.c.approve(&f.account, &RULE_ID, &id);
+    let p = f.c.get_pending(&f.account, &RULE_ID).get(0).unwrap();
+    assert_eq!(p.unlock_ledger, f.now());
+    assert_eq!(p.expiry_ledger, expiry, "fast-track must not extend the expiry");
+    f.e.mock_all_auths();
+    assert_eq!(f.pay(&f.shop, BIG), Ok(()));
+    // Still only once.
+    assert_eq!(f.pay(&f.shop, BIG), Err(err(VetoWindowError::NoMatchingProposal)));
+}
+
+#[test]
+fn t17_agent_and_guardian_cannot_fast_track() {
+    let f = F::installed();
+    let id = f.propose(&f.shop, BIG);
+    let args: Vec<Val> = (f.account.clone(), RULE_ID, id).into_val(&f.e);
+    f.only_auth(&f.agent, "approve", args.clone());
+    assert_eq!(f.c.try_approve(&f.account, &RULE_ID, &id), Err(Ok(auth_error())));
+    f.only_auth(&f.guardian, "approve", args);
+    assert_eq!(f.c.try_approve(&f.account, &RULE_ID, &id), Err(Ok(auth_error())));
+    f.e.mock_all_auths();
+    assert_eq!(f.pay(&f.shop, BIG), Err(err(VetoWindowError::ProposalNotMatured)));
+}
+
+#[test]
+fn t17_fast_track_needs_an_open_unexpired_proposal() {
+    let f = F::installed();
+    assert_eq!(
+        f.c.try_approve(&f.account, &RULE_ID, &7),
+        Err(Ok(err(VetoWindowError::ProposalNotFound)))
+    );
+    let id = f.propose(&f.shop, BIG);
+    f.c.cancel(&f.account, &RULE_ID, &f.guardian, &id);
+    assert_eq!(
+        f.c.try_approve(&f.account, &RULE_ID, &id),
+        Err(Ok(err(VetoWindowError::ProposalNotFound)))
+    );
+    let id = f.propose(&f.shop, BIG);
+    f.advance(DELAY + EXPIRY + 1);
+    assert_eq!(
+        f.c.try_approve(&f.account, &RULE_ID, &id),
+        Err(Ok(err(VetoWindowError::ProposalExpired)))
+    );
+}
+
+// ---------- T18: delay tiers ----------
+
+fn tiered(f: &F) -> VetoWindowAccountParams {
+    let mut p = f.params();
+    p.tiers = vec![
+        &f.e,
+        DelayTier { above: 500, delay_ledgers: DELAY * 2 },
+        DelayTier { above: 5_000, delay_ledgers: DELAY * 10 },
+    ];
+    p
+}
+
+#[test]
+fn t18_larger_amounts_wait_longer() {
+    let f = F::new();
+    f.c.install(&tiered(&f), &f.rule, &f.account);
+    let now = f.now();
+    f.propose(&f.shop, 500); // not above the first tier: base delay
+    f.propose(&f.shop, 501);
+    f.propose(&f.shop, 5_001);
+    let unlocks: std::vec::Vec<u32> =
+        f.c.get_pending(&f.account, &RULE_ID).iter().map(|p| p.unlock_ledger - now).collect();
+    assert_eq!(unlocks, std::vec![DELAY, DELAY * 2, DELAY * 10]);
+
+    f.advance(DELAY);
+    assert_eq!(f.pay(&f.shop, 500), Ok(()));
+    assert_eq!(f.pay(&f.shop, 501), Err(err(VetoWindowError::ProposalNotMatured)));
+    f.advance(DELAY);
+    assert_eq!(f.pay(&f.shop, 501), Ok(()));
+}
+
+#[test]
+fn t18_tiers_are_validated() {
+    let f = F::new();
+    let cases = [
+        // decreasing thresholds
+        vec![&f.e, DelayTier { above: 500, delay_ledgers: DELAY * 2 }, DelayTier { above: 400, delay_ledgers: DELAY * 3 }],
+        // a bigger amount with a shorter wait
+        vec![&f.e, DelayTier { above: 500, delay_ledgers: DELAY * 3 }, DelayTier { above: 900, delay_ledgers: DELAY * 2 }],
+        // shorter than the base delay
+        vec![&f.e, DelayTier { above: 500, delay_ledgers: DELAY - 1 }],
+        // below the threshold
+        vec![&f.e, DelayTier { above: THRESHOLD - 1, delay_ledgers: DELAY * 2 }],
+    ];
+    for tiers in cases {
+        let mut p = f.params();
+        p.tiers = tiers;
+        assert_eq!(
+            f.c.try_install(&p, &f.rule, &f.account),
+            Err(Ok(err(VetoWindowError::InvalidParams)))
+        );
+    }
+    f.c.install(&tiered(&f), &f.rule, &f.account);
 }

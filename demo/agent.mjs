@@ -77,7 +77,7 @@ async function guardianReview() {
       continue;
     }
     const r = await invoke(guardian, C.veto_window_policy, "cancel",
-      [addr(C.smart_account), u32(RULE), u64(p.id)], { signers: [guardian] });
+      [addr(C.smart_account), u32(RULE), addr(guardian.publicKey()), u64(p.id)], { signers: [guardian] });
     out.push({ id: p.id, amount, verdict: "VETOED", tx: r.hash });
   }
   return { pending, out };

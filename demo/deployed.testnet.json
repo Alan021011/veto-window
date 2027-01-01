@@ -13,6 +13,10 @@
       "name": "vw-guardian",
       "address": "GDJN4J76IV3CCAIAY5Y4WVUPOHRG6KLMI6IMCKMXXNM6G22B5ZXUE4PS"
     },
+    "guardian2": {
+      "name": "vw-guardian2",
+      "address": "GB5455IWEWHLIT3RKTWD3NQRG4P2DXPLYP6TMLZRJPUWJFFFWML36KY2"
+    },
     "shop": {
       "name": "vw-shop",
       "address": "GCLVQSJTMJ7CYM6SLFMVKU2AHA23A3B6MUFQVKW5364PZQC2G3645V6V"
@@ -20,22 +24,24 @@
   },
   "contracts": {
     "token_native_xlm_sac": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
-    "ed25519_verifier": "CAAVLAFZXTG7HRJBPJTRVS2AVM2JNJFM65WVVJYNVKCQINAU64ZG2VZ6",
-    "spending_limit_policy": "CBFY6UMQJRUXVWSSDUNHRICQHMCDGGLFXWR5A4DBDHURKSZTORNELKO5",
-    "recipient_guard_policy": "CB6DCXJEGT5UWVOOYUMS3KSNUBNJYDXA736JK4JBYMWHMMFUAPJUVUEZ",
-    "veto_window_policy": "CBNI4RAETDV7PEJEOOH5J6J2ADTBXQHX5TY5LJGDKLMVG3IXHHU7VJSP",
-    "smart_account": "CBASROAXHLGQHS4VCPZH33DTYY6DTTQZDQMYWLAFHGLD2SVJC3GOQIFA"
+    "ed25519_verifier": "CCGTBCABWD5GQAD33M35RWQGE4IA6PDVR5ZQ7DVFVK6TROASKV4FHHVD",
+    "spending_limit_policy": "CC2LW53MOQC2QJRJP3HFKCPQED2JNDZJKP7GYB4QTT2WQB4AJZQLOC3L",
+    "recipient_guard_policy": "CAPSWTZJRC5FMFG3IPEZGA5UQKRC7EQC47EUR4DSQTJTIQ2M5GKWYHFS",
+    "veto_window_policy": "CBVUUDJ3WSFEYPUJFEPZS42ICCT7GDQX42AUPKKVQNH7FQ4EG5LQNHLU",
+    "smart_account": "CA2ANWRJNHIW4EGIRIOFPVKLCYKCQDOG2UJWPFEYBO75E3MXN6B3FL4A"
   },
   "agent_rule_id": 1,
   "params": {
     "threshold": 10,
     "delayLedgers": 12,
+    "tierAbove": 100,
+    "tierDelayLedgers": 36,
     "expiryLedgers": 720,
-    "spendingLimit": 200,
+    "spendingLimit": 500,
     "periodLedgers": 17280,
-    "accountFunding": 200
+    "accountFunding": 400
   },
   "setup_txs": {
-    "add_agent_rule": "dcdf58422c761fe16a3d914ff92839d6b89a850d92b025a3e722b038f3f36654"
+    "add_agent_rule": "8918617107355f78610e6d3d8483a6deda2d4dd66aacc18f8e54b8f6ed51fbb3"
   }
 }

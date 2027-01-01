@@ -12,9 +12,14 @@
 //!   `expiry_ledgers` later. During the wait the guardian may call
 //!   [`VetoWindow::cancel`]. The matching transfer consumes the proposal.
 //!
-//! The guardian can only remove a payment, never add or speed one up. The
-//! agent can only propose. Parameters change only with the smart account's
-//! own authorization (its admin rule). See `docs/THREAT_MODEL.md`.
+//! Larger amounts can wait longer (delay tiers), any one of up to five
+//! guardians can veto, and the owner (the account's admin rule) can
+//! fast-track a proposal it has checked.
+//!
+//! A guardian can only remove a payment, never add or speed one up. The
+//! agent can only propose. Parameters change, and proposals are fast-tracked,
+//! only with the smart account's own authorization (its admin rule). See
+//! `docs/THREAT_MODEL.md`.
 
 mod storage;
 
@@ -31,7 +36,7 @@ use stellar_accounts::{
     smart_account::{ContextRule, ContextRuleType, Signer},
 };
 
-pub use storage::{Config, Pending, VetoWindowAccountParams, VetoWindowError};
+pub use storage::{Config, DelayTier, Pending, VetoWindowAccountParams, VetoWindowError};
 use storage::*;
 
 #[contract]
@@ -137,12 +142,26 @@ impl VetoWindow {
         pending.id
     }
 
-    /// The guardian vetoes an open proposal. It is deleted and can never run.
-    pub fn cancel(e: &Env, smart_account: Address, context_rule_id: u32, id: u64) {
+    /// A guardian vetoes an open proposal. It is deleted and can never run.
+    pub fn cancel(e: &Env, smart_account: Address, context_rule_id: u32, guardian: Address, id: u64) {
         let config = get_config(e, &smart_account, context_rule_id);
-        config.guardian.require_auth();
+        guardian.require_auth();
+        if !config.guardians.contains(&guardian) {
+            panic_with_error!(e, VetoWindowError::NotGuardian)
+        }
         let pending = remove_pending(e, &smart_account, context_rule_id, id);
-        emit_cancelled(e, &smart_account, context_rule_id, &pending);
+        emit_cancelled(e, &smart_account, context_rule_id, &pending, &guardian);
+    }
+
+    /// The owner fast-tracks a proposal it has checked: it can execute now
+    /// (still once, with the same recipient and amount, before its expiry).
+    /// Needs the smart account's own authorization, i.e. its admin rule; the
+    /// agent rule only covers the token contract, so the agent cannot call it.
+    pub fn approve(e: &Env, smart_account: Address, context_rule_id: u32, id: u64) {
+        smart_account.require_auth();
+        get_config(e, &smart_account, context_rule_id);
+        let pending = approve_now(e, &smart_account, context_rule_id, id);
+        emit_approved_early(e, &smart_account, context_rule_id, &pending);
     }
 
     /// Changes agent, guardian, threshold, delay or expiry. Only the smart
@@ -180,12 +199,32 @@ fn decode_arg<T: TryFromVal<Env, Val>>(e: &Env, args: &Vec<Val>, index: u32) -> 
 }
 
 fn validate_params(e: &Env, p: &VetoWindowAccountParams) {
-    let ok = p.agent != p.guardian
-        && p.threshold >= 0
+    let mut ok = p.threshold >= 0
         && p.delay_ledgers >= MIN_DELAY_LEDGERS
         && p.delay_ledgers <= MAX_DELAY_LEDGERS
         && p.expiry_ledgers >= 1
-        && p.expiry_ledgers <= MAX_EXPIRY_LEDGERS;
+        && p.expiry_ledgers <= MAX_EXPIRY_LEDGERS
+        && !p.guardians.is_empty()
+        && p.guardians.len() <= MAX_GUARDIANS
+        && p.tiers.len() <= MAX_TIERS;
+    // Guardians: distinct, and never the agent.
+    for (i, g) in p.guardians.iter().enumerate() {
+        if g == p.agent || p.guardians.first_index_of(&g) != Some(i as u32) {
+            ok = false;
+        }
+    }
+    // Tiers: above the threshold, `above` strictly increasing, delays
+    // non-decreasing, never shorter than the base delay, within the maximum.
+    let mut prev_above = p.threshold;
+    let mut prev_delay = p.delay_ledgers;
+    for (i, t) in p.tiers.iter().enumerate() {
+        let increasing = if i == 0 { t.above >= prev_above } else { t.above > prev_above };
+        if !increasing || t.delay_ledgers < prev_delay || t.delay_ledgers > MAX_DELAY_LEDGERS {
+            ok = false;
+        }
+        prev_above = t.above;
+        prev_delay = t.delay_ledgers;
+    }
     if !ok {
         panic_with_error!(e, VetoWindowError::InvalidParams)
     }
