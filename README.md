@@ -82,7 +82,7 @@ Other agent wallets ask a human to approve restricted actions up front. Veto Win
 
 | Path | What | Author |
 |---|---|---|
-| `contracts/veto-window` | **the Veto Window policy** (`lib.rs`, `storage.rs`) + 48 unit tests, including a model-based random test (`test.rs`) | this project |
+| `contracts/veto-window` | **the Veto Window policy** (`lib.rs`, `storage.rs`) + 52 unit tests, including a model-based random test (`test.rs`) | this project |
 | `demo/` | Node scripts: deploy everything on testnet (`setup`), run the scenarios (`demo`), guardian web panel with audit history (`panel`), example agent (`agent`), guardian watcher with phone alerts (`watch`), leaked-key drill with key rotation (`attack`), agent paying a 402 API (`paid-api`) | this project |
 | `docs/THREAT_MODEL.md` | design and threats T1–T20 | this project |
 | `contracts/account`, `ed25519-verifier`, `spending-limit-policy`, `recipient-guard-policy` | **unmodified copies** of OpenZeppelin's `examples/multisig-smart-account` contracts (MIT, tag `v0.9.0-rc.2`), vendored so everything builds from one repo | OpenZeppelin |
@@ -124,6 +124,9 @@ npm run watch
 
 # 9. Optional: the agent pays for API calls answered with HTTP 402
 npm run paid-api
+
+# 10. Optional: keyless mode, a rule with no signers where no key can move money
+npm run keyless
 ```
 
 ### Example agent
@@ -138,6 +141,28 @@ npm run paid-api
 | new supplier, 6 XLM | refused `#3245` by OpenZeppelin `recipient_guard` | — |
 
 The agent logic is plain code on purpose (anyone can run it without an LLM API key); an LLM agent would call the same `payPolicyAware` tool.
+
+### Keyless mode: no key can move money on that rule
+
+On a context rule with **no signers at all**, Veto Window switches to keyless mode. No signature can move money on that rule, not the agent's and not anyone's:
+
+- every payment must be a proposal (small ones too: with no signer, an instant payment would be open to anyone);
+- the agent's key can only **announce** a payment (`propose`); it waits in public and any guardian can veto it;
+- once matured, **anyone** can submit it, because it can only go to the proposed recipient, for the proposed amount, once.
+
+A leaked agent key therefore moves nothing by itself: everything it announces waits where a guardian can see it and veto it, and `emergency_stop` still freezes the rule. OpenZeppelin's smart account already accepts a rule with policies and no signers; `spending_limit` and `recipient_guard` require an authenticated signer, so on a keyless rule the exact-match proposal and the veto window take their place. The owner keeps its admin key (rule 0).
+
+`npm run keyless` adds such a rule to the demo account and runs it on testnet (policy [`CCORCDIVTCDGJO55X3O2PORPA5HX6RC556JAI4EPNXNSJU2HEW2BIXCI`](https://stellar.expert/explorer/testnet/contract/CCORCDIVTCDGJO55X3O2PORPA5HX6RC556JAI4EPNXNSJU2HEW2BIXCI), rule 2, [`2628bdd2f8…`](https://stellar.expert/explorer/testnet/tx/2628bdd2f8a5d1143cefc8035ed14aeae661744e5514f0c39d13fc549b0a6a8e)):
+
+| Step | Result | Transaction |
+|---|---|---|
+| the shop (no key on the account) sends 5 XLM with no signature | refused `#4106`: no proposal | — |
+| agent proposes 20 XLM, "invoice 2001, hosting" | proposed | [`c1fe878f99…`](https://stellar.expert/explorer/testnet/tx/c1fe878f998ae6acf083b0af5dc66a79c790b24ce4f5880c7c4c1438841648f5) |
+| the shop executes it at once | refused `#4107`: still on hold | — |
+| agent proposes the injected 90 XLM | proposed | [`45aa3b8e5c…`](https://stellar.expert/explorer/testnet/tx/45aa3b8e5c3419a2411e2939b241942d38ec264e9fdddc5b17e3e1a892f3c087) |
+| guardian vetoes it | **vetoed** | [`1993a66672…`](https://stellar.expert/explorer/testnet/tx/1993a6667270c93e01ae93339ef44438b067fd3b9d7efdc2a79cc8e55330a97a) |
+| after 12 ledgers, the shop executes the 20 XLM, with no signature | **paid** | [`3216b83307…`](https://stellar.expert/explorer/testnet/tx/3216b833078fe148ad266689fcf61b5a034986ea4bbb66d573d9ab929f0c8e1c) |
+| the same payment again / the vetoed 90 XLM | refused `#4106` | — |
 
 ### Agent paying APIs (HTTP 402, x402-style)
 
@@ -324,7 +349,7 @@ See [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md). Unit tests are named after t
 - The proposal reason is written by the agent, so a compromised agent can lie in it; it helps a human spot a mismatch, it proves nothing. It is also public on chain: do not put private customer or invoice data in it (a hash of the invoice would be the next step).
 - The example agents (`agent`, `paid-api`) are scripted on purpose, with no LLM, so anyone can run them; the "prompt injection" is a simulated invoice text, not an attack on a real model.
 - `paid-api` is modelled on x402 (402 response, then pay and retry with proof) but is not the x402 protocol or facilitator: the client pays with an ordinary on-chain transfer and the server checks that transaction on chain.
-- The agent still holds an ordinary Ed25519 key on its context rule. Veto Window limits what that key can do; it does not remove the key.
+- On a normal rule the agent holds an ordinary Ed25519 key; Veto Window limits what it can do. In keyless mode that key can only announce payments, but it still exists: a leaked key can fill the open-proposal slots (10) until a guardian vetoes them or freezes the rule. The owner's admin key is not keyless. A keyless rule cannot carry `spending_limit` or `recipient_guard` (they need a signer), so a guardian must actually watch it.
 - The minimum delay in the contract (12 ledgers) is a floor for demos, not a recommendation.
 - Rotating the agent key takes two changes, both by the owner: the signer on the smart account's agent rule (`add_signer` / `remove_signer`) and the agent address in Veto Window (`set_params`). `npm run attack` does both. `set_params` alone does not revoke the old key's small payments.
 - `set_params` does not touch open proposals: they keep their unlock ledger, and a proposal made before the agent was replaced stays valid until it is vetoed, expires or the policy is reinstalled (uninstall clears all open proposals).

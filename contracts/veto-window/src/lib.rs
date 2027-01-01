@@ -16,6 +16,10 @@
 //! guardians can veto, and the owner (the account's admin rule) can
 //! fast-track a proposal it has checked.
 //!
+//! **Keyless mode:** on a context rule with no signers, nobody's signature can
+//! move money. Every payment must be a matured, unvetoed proposal (small ones
+//! too), and anyone may submit it once it has matured.
+//!
 //! A guardian can only remove a payment, never add or speed one up. The
 //! agent can only propose. Parameters change, and proposals are fast-tracked,
 //! only with the smart account's own authorization (its admin rule). See
@@ -58,7 +62,12 @@ impl Policy for VetoWindow {
         smart_account: Address,
     ) {
         smart_account.require_auth();
-        if authenticated_signers.is_empty() {
+        // Keyless mode: a rule with no signers at all. Nobody holds a key that
+        // can move money on it; only matured, unvetoed proposals can execute,
+        // and anyone may submit them (the funds can only go to the proposed
+        // recipient, for the proposed amount).
+        let keyless = context_rule.signers.is_empty();
+        if authenticated_signers.is_empty() && !keyless {
             panic_with_error!(e, VetoWindowError::NotAllowed)
         }
         let config = get_config(e, &smart_account, context_rule.id);
@@ -83,6 +92,10 @@ impl Policy for VetoWindow {
         }
 
         if amount <= config.threshold {
+            // Without a signer, a small payment would be open to anyone.
+            if keyless {
+                panic_with_error!(e, VetoWindowError::NotAllowed)
+            }
             emit_small_payment(e, &smart_account, context_rule.id, &to, amount);
             return;
         }

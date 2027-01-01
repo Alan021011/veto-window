@@ -1002,3 +1002,67 @@ fn frozen_flag_outlives_the_longest_proposal() {
         assert!(ttl >= storage::MAX_DELAY_LEDGERS + storage::MAX_EXPIRY_LEDGERS);
     });
 }
+
+// ---------- keyless mode: a rule with no signers ----------
+
+impl F {
+    fn keyless_rule(&self) -> ContextRule {
+        let mut r = self.rule.clone();
+        r.signers = Vec::new(&self.e);
+        r.signer_ids = Vec::new(&self.e);
+        r
+    }
+    /// `enforce` on the keyless rule, with nobody's signature.
+    fn pay_keyless(&self, to: &Address, amount: i128) -> Result<(), Error> {
+        let ctx = self.transfer(to, amount);
+        match self.c.try_enforce(&ctx, &Vec::new(&self.e), &self.keyless_rule(), &self.account) {
+            Ok(_) => Ok(()),
+            Err(Ok(e)) => Err(e),
+            Err(Err(e)) => panic!("invoke error {e:?}"),
+        }
+    }
+}
+
+#[test]
+fn keyless_small_payment_is_refused() {
+    let f = F::installed();
+    assert_eq!(f.pay_keyless(&f.shop, 1), Err(err(VetoWindowError::NotAllowed)));
+    assert_eq!(f.pay_keyless(&f.shop, THRESHOLD), Err(err(VetoWindowError::NotAllowed)));
+}
+
+#[test]
+fn keyless_large_payment_needs_a_matured_proposal() {
+    let f = F::installed();
+    assert_eq!(f.pay_keyless(&f.shop, BIG), Err(err(VetoWindowError::NoMatchingProposal)));
+    f.propose(&f.shop, BIG);
+    assert_eq!(f.pay_keyless(&f.shop, BIG), Err(err(VetoWindowError::ProposalNotMatured)));
+    f.advance(DELAY);
+    assert_eq!(f.pay_keyless(&f.mallory, BIG), Err(err(VetoWindowError::NoMatchingProposal)));
+    assert_eq!(f.pay_keyless(&f.shop, BIG), Ok(()));
+    assert_eq!(f.pay_keyless(&f.shop, BIG), Err(err(VetoWindowError::NoMatchingProposal)));
+}
+
+#[test]
+fn keyless_vetoed_or_frozen_never_executes() {
+    let f = F::installed();
+    let id = f.propose(&f.shop, BIG);
+    f.c.cancel(&f.account, &RULE_ID, &f.guardian, &id);
+    f.advance(DELAY);
+    assert_eq!(f.pay_keyless(&f.shop, BIG), Err(err(VetoWindowError::NoMatchingProposal)));
+    f.propose(&f.shop, BIG);
+    f.advance(DELAY);
+    f.c.emergency_stop(&f.account, &RULE_ID, &f.guardian);
+    assert_eq!(f.pay_keyless(&f.shop, BIG), Err(err(VetoWindowError::Frozen)));
+}
+
+#[test]
+fn rule_with_signers_still_needs_one() {
+    // Keyless mode is only for rules with no signers at all: a rule that has
+    // signers but got no signature is still refused, even for a matured proposal.
+    let f = F::installed();
+    f.propose(&f.shop, BIG);
+    f.advance(DELAY);
+    let ctx = f.transfer(&f.shop, BIG);
+    let r = f.c.try_enforce(&ctx, &Vec::new(&f.e), &f.rule, &f.account);
+    assert_eq!(r.err().unwrap().ok(), Some(err(VetoWindowError::NotAllowed)));
+}

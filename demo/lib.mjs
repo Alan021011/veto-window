@@ -84,9 +84,10 @@ function signSmartAccountEntry(entry, { account, verifier, signer, ruleIds }, va
           struct({ account: addr(account), context_rule_ids: ids, signature_payload: bytes(signaturePayload) }).toXDR(),
         ),
       );
-      const signers = xdr.ScVal.scvMap([
-        new xdr.ScMapEntry({ key: externalSigner(verifier, signer), val: bytes(signer.sign(digest)) }),
-      ]);
+      // signer null: a keyless rule, authorized by its policies alone.
+      const signers = xdr.ScVal.scvMap(signer
+        ? [new xdr.ScMapEntry({ key: externalSigner(verifier, signer), val: bytes(signer.sign(digest)) })]
+        : []);
       return { signatureScVal: struct({ context_rule_ids: ids, signers }), address: account };
     },
     validUntil,
