@@ -1,4 +1,4 @@
-# Veto Window: design and threat model (v0.3)
+# Veto Window: design and threat model (v0.4)
 
 ## What it is
 
@@ -13,16 +13,17 @@ Veto Window is meant to sit **next to them on the agent's context rule**, not to
 The agent's context rule is scoped to one token contract (for example testnet USDC), and the policy is installed on it with these parameters:
 
 - `agent`: the address that may propose;
-- `guardian`: the address that may veto;
+- `guardians`: one to five addresses; any one of them may veto;
 - `threshold`: payments up to this amount pass at once (still counted by the spending limit, if installed);
 - `delay_ledgers`: how long a larger payment waits (about 5 s per ledger);
+- `tiers`: optional longer waits for larger amounts;
 - `expiry_ledgers`: how long a matured payment stays usable before it lapses.
 
 | Step | Who | Call | Effect |
 |---|---|---|---|
 | Small payment | agent | `token.transfer(account, to, amount ≤ threshold)` | `enforce` lets it through |
-| Large payment, 1 | agent | `policy.propose(account, rule_id, to, amount)` | stores a pending payment with `unlock = now + delay`; emits an event the guardian watches |
-| Veto | guardian | `policy.cancel(account, rule_id, id)` | pending payment deleted; it can never execute |
+| Large payment, 1 | agent | `policy.propose(account, rule_id, to, amount, memo)` | stores a pending payment with `unlock = now + delay`; emits an event the guardian watches |
+| Veto | guardian | `policy.cancel(account, rule_id, guardian, id)` | pending payment deleted; it can never execute |
 | Large payment, 2 | agent | `token.transfer(account, to, amount)` after `unlock` | `enforce` finds a matured, uncancelled entry with the same `to` and `amount`, **consumes it**, lets it through |
 | No matching entry, too early or expired | anyone | `token.transfer(...)` | `enforce` panics: refused |
 
@@ -80,7 +81,7 @@ v0.3 adds an emergency stop (T19, T20) and a model-based random test that checks
 
 ## Deliverable for the hackathon
 
-- The policy contract in Rust with unit tests for T1 to T15.
+- The policy contract in Rust with unit tests for T1 to T20.
 - Deployed on Stellar testnet with a smart account, the agent rule (`spending_limit` + `recipient_guard` + `veto_window`) and a demo script:
   1. a small payment passes;
   2. a large one is refused;

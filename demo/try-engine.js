@@ -272,8 +272,18 @@ const transfer = (at, to, amount, opts) => invoke(C.token_native_xlm_sac, "trans
 const signedBy = (at, signer) => ({ as: { account: at.account, signer, rule: at.rule } });
 // Keyless: sent by the shop, which holds no key on the account, with no signature for it.
 const unsigned = (at) => ({ as: { account: at.account, signer: null, rule: at.rule }, source: K.shop });
+/** Cuts a reason to the contract's 140 bytes without splitting a character. */
+function fitMemo(text) {
+  let out = "", size = 0;
+  for (const ch of String(text ?? "")) {
+    size += new TextEncoder().encode(ch).length;
+    if (size > 140) break;
+    out += ch;
+  }
+  return out;
+}
 const propose = (at, to, amount, memo) => invoke(at.policy, "propose",
-  [...ruleArgs(at), addr(to.publicKey()), i128(stroops(amount)), str(String(memo ?? "").slice(0, 140))], { signers: [K.agent] });
+  [...ruleArgs(at), addr(to.publicKey()), i128(stroops(amount)), str(fitMemo(memo))], { signers: [K.agent] });
 
 const tryActions = {
   pay: (at, { amount, to }) => run(`Payment of ${amount} XLM`, () => transfer(at, to === "stranger" ? K.guardian : K.shop, amount,

@@ -76,7 +76,7 @@ const pay = (kp, xlm) => () => invoke(kp, C.token_native_xlm_sac, "transfer",
 
 /** Replaces the leaked agent key with a fresh one, on the smart account and in Veto Window. */
 async function rotate() {
-  const name = `${state.identities.agent.name.replace(/-r\d+$/, "")}-r${Date.now().toString(36)}`;
+  const name = `${state.identities.agent.name.replace(/(-r[0-9a-z]{8})+$/, "")}-r${Date.now().toString(36)}`;
   console.log(`   creating and funding new agent identity ${name}`);
   cli(["keys", "generate", name, "--network", NETWORK, "--fund"]);
   const fresh = keypair(name);

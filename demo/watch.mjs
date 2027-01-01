@@ -60,6 +60,7 @@ export function startWatcher(opts = {}) {
   const recent = []; // ledgers of recent proposals
   const recentSmall = []; // [ledger, xlm] of recent small payments
   let frozen = false;
+  let freezing = false;
   let running = true;
   let cursor = null;
 
@@ -103,12 +104,22 @@ export function startWatcher(opts = {}) {
   }
 
   async function freeze(reason) {
-    frozen = true;
-    await alert(`RULE: ${reason}, looks like a leaked agent key`, { urgent: true });
-    await act("guardian EMERGENCY STOP: all proposals deleted, agent frozen", "emergency_stop", []);
+    if (freezing) return;
+    freezing = true;
+    try {
+      await alert(`RULE: ${reason}, looks like a leaked agent key`, { urgent: true });
+      // Only a confirmed stop counts: after a failure the agent can still pay.
+      for (let attempt = 1; attempt <= 3 && !frozen; attempt++) {
+        if (attempt > 1) await sleep(3000);
+        frozen = Boolean(await act("guardian EMERGENCY STOP: all proposals deleted, agent frozen", "emergency_stop", []));
+      }
+      if (!frozen) await alert("the agent is NOT frozen: the emergency stop failed 3 times. Freeze it by hand now.", { urgent: true });
+    } finally {
+      freezing = false;
+    }
   }
 
-  async function onProposal(d, ledger, { late = false } = {}) {
+  async function onProposal(d, { late = false } = {}) {
     await alert(`${late ? "open proposal (made while the watcher was off)" : "proposal"} #${d.id}: ${xlm(d.amount)} XLM to ${short(d.to)} "${d.memo}", unlocks at ledger ${d.unlock_ledger}. Veto before then if it looks wrong.`, { urgent: true });
     if (vetoAbove !== null && !frozen && xlm(d.amount) > vetoAbove) {
       await act(`guardian vetoes #${d.id} (above ${vetoAbove} XLM)`, "cancel", [u64(d.id)]);
@@ -126,7 +137,6 @@ export function startWatcher(opts = {}) {
       }
     } else if (name === "proposed") {
       seenIds.add(String(d.id));
-      await alert(`proposal #${d.id}: ${xlm(d.amount)} XLM to ${short(d.to)} "${d.memo}", unlocks at ledger ${d.unlock_ledger}. Veto before then if it looks wrong.`, { urgent: true });
       recent.push(ledger);
       while (recent.length && recent[0] < ledger - burstLedgers) recent.shift();
       if (burst && !frozen && recent.length >= burst) {
@@ -134,7 +144,7 @@ export function startWatcher(opts = {}) {
         await freeze(`${recent.length} proposals in ${burstLedgers} ledgers`);
         return;
       }
-      await onProposal(d, ledger);
+      await onProposal(d);
     } else if (name === "cancelled") {
       await alert(`proposal #${d.id} vetoed by ${short(d.guardian)}`);
     } else if (name === "executed") {
@@ -161,7 +171,7 @@ export function startWatcher(opts = {}) {
       const open = await view(guardian, C.veto_window_policy, "get_pending", [addr(C.smart_account), u32(RULE)]);
       for (const p of open) {
         seenIds.add(String(p.id));
-        await onProposal(p, cursor, { late: true });
+        await onProposal(p, { late: true });
       }
     } catch (e) {
       log(`[watch] could not read open proposals: ${e.message}`);
@@ -177,7 +187,8 @@ export function startWatcher(opts = {}) {
         const latest = (await server.getLatestLedger()).sequence;
         const filters = [{ type: "contract", contractIds: [C.veto_window_policy] }];
         let res = await server.getEvents({ startLedger: cursor, filters, limit: 100 });
-        for (;;) {
+        let reached = cursor;
+        for (let page = 0; page < 200; page++) {
           for (const ev of res.events) {
             if (seen.has(ev.id)) continue;
             seen.add(ev.id);
@@ -188,10 +199,13 @@ export function startWatcher(opts = {}) {
             if (name === "proposed" && seenIds.has(String(d.id))) continue; // announced at start
             await onEvent(name, d, ev.ledger);
           }
-          if (res.events.length < 100) break; // page not full: caught up
+          // The RPC scans a limited ledger range per call, so a short or empty
+          // page does not mean caught up: follow the cursor to the latest ledger.
+          reached = Number(BigInt(String(res.cursor).split("-")[0]) >> 32n);
+          if (res.events.length < 100 && reached >= latest - 1) break;
           res = await server.getEvents({ cursor: res.cursor, filters, limit: 100 });
         }
-        cursor = Math.max(cursor, latest - 1);
+        cursor = Math.max(cursor, Math.min(reached, latest - 1));
       } catch (e) {
         log(`[watch] ${e.message}`);
       }

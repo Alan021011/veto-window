@@ -186,7 +186,10 @@ export async function invoke(source, contractId, method, args, { smartAccount, s
   tx.sign(source);
   const sent = await server.sendTransaction(tx);
   if (sent.status === "ERROR") throw new Error(`send failed: ${JSON.stringify(sent.errorResult)}`);
-  for (;;) {
+  if (sent.status === "TRY_AGAIN_LATER") throw new Error("the network is busy and did not take the transaction: try again");
+  // The transaction is valid for 120 s; past that it can no longer be included.
+  const deadline = Date.now() + 150_000;
+  while (Date.now() < deadline) {
     const res = await server.getTransaction(sent.hash);
     if (res.status === "SUCCESS") {
       return { hash: sent.hash, result: res.returnValue ? scValToNative(res.returnValue) : null, ledger: res.ledger };
@@ -194,6 +197,18 @@ export async function invoke(source, contractId, method, args, { smartAccount, s
     if (res.status === "FAILED") throw new Error(`transaction ${sent.hash} failed`);
     await sleep(1500);
   }
+  throw new Error(`transaction ${sent.hash} was not confirmed in time`);
+}
+
+/** Cuts a proposal reason to the contract's 140 bytes without splitting a character. */
+export function fitMemo(text, max = 140) {
+  let out = "", size = 0;
+  for (const ch of String(text ?? "")) {
+    size += Buffer.byteLength(ch);
+    if (size > max) break;
+    out += ch;
+  }
+  return out;
 }
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

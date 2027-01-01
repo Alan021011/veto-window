@@ -19,7 +19,7 @@ import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { scValToNative } from "@stellar/stellar-sdk";
 import {
-  addr, errorCode, EXPLORER, i128, invoke, keypair, Refused, server, sleep, str, u32, u64, view, waitForLedger, XLM,
+  addr, errorCode, EXPLORER, fitMemo, i128, invoke, keypair, Refused, server, sleep, str, u32, u64, view, waitForLedger, XLM,
 } from "./lib.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -43,13 +43,17 @@ const ENDPOINTS = {
 
 const usedTx = new Set(); // a payment buys exactly one call
 
-/** Checks on chain that `hash` is a successful transfer of >= price XLM from `payer` to `payTo`. */
+/**
+ * Checks on chain that `hash` is a successful transfer of >= price XLM to
+ * `payTo`. It does not check who paid: a real API would also bind the payment
+ * to the caller (for example with a nonce).
+ */
 async function verifyPayment(hash, { price, payTo }) {
   const tx = await server.getTransaction(hash);
   if (tx.status !== "SUCCESS") return `transaction ${hash} is ${tx.status}`;
   const events = await server.getEvents({
     startLedger: tx.ledger,
-    filters: [{ type: "contract", contractIds: [C.token_native_xlm_sac] }],
+    filters: [{ type: "contract", contractIds: [C.token_native_xlm_sac], topics: [["*", "*", addr(payTo).toXDR("base64"), "*"]] }],
     limit: 200,
   });
   for (const ev of events.events) {
@@ -84,9 +88,11 @@ export function startApi() {
     const hash = req.headers["x-payment"];
     if (!hash) return reply(402, { error: "payment required", accepts: [requirements] });
     if (usedTx.has(hash)) return reply(402, { error: "this payment was already used for a call", accepts: [requirements] });
-    const problem = await verifyPayment(String(hash), ep).catch((e) => e.message);
-    if (problem) return reply(402, { error: `payment not accepted: ${problem}`, accepts: [requirements] });
+    // Reserve it before the check, so two requests at once cannot share it.
     usedTx.add(hash);
+    const problem = await verifyPayment(String(hash), ep).catch((e) => e.message);
+    if (problem) usedTx.delete(hash);
+    if (problem) return reply(402, { error: `payment not accepted: ${problem}`, accepts: [requirements] });
     reply(200, { paid_with: hash, data: ep.data });
   });
   return new Promise((resolve) => srv.listen(PORT, "127.0.0.1", () => resolve(srv)));
@@ -114,7 +120,7 @@ async function fetchPaid(url, say) {
 
   if (need.amount_xlm > THRESHOLD) {
     const p = await invoke(agent, C.veto_window_policy, "propose",
-      [addr(C.smart_account), u32(RULE), addr(need.pay_to), i128(XLM(need.amount_xlm)), str(`${need.description}: ${url}`)],
+      [addr(C.smart_account), u32(RULE), addr(need.pay_to), i128(XLM(need.amount_xlm)), str(fitMemo(`${need.description}: ${url}`))],
       { signers: [agent] });
     const id = BigInt(p.result);
     const pending = (await view(owner, C.veto_window_policy, "get_pending", [addr(C.smart_account), u32(RULE)]))

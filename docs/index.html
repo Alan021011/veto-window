@@ -5,14 +5,21 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Veto Window · Your agent pays. You hold the veto.</title>
 <meta name="description" content="A time-delay and guardian-veto policy for OpenZeppelin smart accounts on Stellar. Small agent payments go through; large ones wait in public where a guardian can cancel them.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Veto Window · Your agent pays. You hold the veto.">
+<meta property="og:description" content="Small agent payments go through; large ones wait in public, where a guardian can cancel them. On Stellar testnet.">
+<meta property="og:url" content="https://alan021011.github.io/veto-window/">
+<meta property="og:image" content="https://alan021011.github.io/veto-window/panel.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 26 26'%3E%3Crect x='2' y='2' width='22' height='22' rx='6' fill='%23fff' stroke='%2314213d' stroke-width='2.4'/%3E%3Cpath d='M8 13.5l3.2 3.2L18.5 9' fill='none' stroke='%2314213d' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Condensed:wght@500;600;700&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;1,400&family=IBM+Plex+Mono:wght@400&display=swap" rel="stylesheet">
 <style>
   :root {
     --mist: #eef1f5; --paper: #ffffff; --ink: #14213d; --ink-2: #4a5670; --rule: #d6dce6;
-    --hold: #e39b00; --hold-soft: #fff4dc; --veto: #c8102e; --veto-soft: #fde8eb; --go: #1b7f5c; --go-soft: #e6f4ee;
-    --focus: #2f6fed;
+    --hold: #e39b00; --hold-ink: #9a6200; --hold-soft: #fff4dc; --veto: #c8102e; --veto-soft: #fde8eb; --go: #17734f; --go-soft: #e6f4ee;
+    --focus: #1f5bd0;
   }
   * { box-sizing: border-box; }
   html { scroll-behavior: smooth; }
@@ -48,7 +55,7 @@
 
   .held { position: relative; background: var(--paper); border: 1px solid var(--rule); border-radius: 20px; padding: 26px 28px; box-shadow: 0 18px 40px -24px rgba(20,33,61,.35); display: grid; grid-template-columns: 120px 1fr; gap: 4px 22px; }
   .held .cd { grid-row: span 3; text-align: center; border-right: 1px solid var(--rule); padding-right: 18px; align-self: center; }
-  .held .cd b { display: block; font: 700 60px/1 "IBM Plex Sans Condensed", sans-serif; color: var(--hold); font-variant-numeric: tabular-nums; }
+  .held .cd b { display: block; font: 700 60px/1 "IBM Plex Sans Condensed", sans-serif; color: var(--hold-ink); font-variant-numeric: tabular-nums; }
   .held .cd span { font-size: 13px; color: var(--ink-2); }
   .held .what { font-size: 24px; font-weight: 600; }
   .held .what small { font-size: 16px; color: var(--ink-2); font-weight: 400; }
@@ -168,7 +175,7 @@
   </header>
 </div>
 
-<div class="wrap">
+<main class="wrap">
   <section id="how">
     <p class="kicker">How it works</p>
     <h2>The agent keeps its autonomy. Large payments get an undo window.</h2>
@@ -290,7 +297,7 @@
       <li>The example agents are scripted, with no LLM, so anyone can run them.</li>
     </ul>
   </section>
-</div>
+</main>
 
 <footer>
   <div class="wrap">Built for Stellar Hacks: Full Orbit. Open source, MIT. <a href="https://github.com/Alan021011/veto-window">github.com/Alan021011/veto-window</a> · <a href="try.html">Try it on testnet</a> · <a href="live.html">Live view</a></div>

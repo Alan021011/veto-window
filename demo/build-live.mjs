@@ -45,8 +45,8 @@ swap('role = localStorage.getItem("vw-role") || "guardian"', 'role = "viewer"');
 swap('  localStorage.setItem("vw-role", r);\n', "");
 swap("const ROLE_NOTE = {", `const ROLE_NOTE = {
   viewer: "You are watching. Payments on hold count down here; a guardian can veto them until the timer ends.",`);
-swap('S = await (await fetch("/api/state")).json();', "S = await liveSnapshot();");
-swap("<script>", `<script src="https://cdn.jsdelivr.net/npm/@stellar/stellar-sdk@17.5.0/dist/stellar-sdk.min.js"></script>
+swap('await (await fetch("/api/state")).json()', "await liveSnapshot()");
+swap("<script>", `<script src="https://cdn.jsdelivr.net/npm/@stellar/stellar-sdk@17.5.0/dist/stellar-sdk.min.js" integrity="sha384-aNdKfB2RHoGc/Ywyjf+Uuen9CehQ/YPSLNiD8kYm1EyaTmGwXOwKeou7PYdo1rqm" crossorigin="anonymous"></script>
 <script>
 // ---------- read-only data, straight from the public RPC ----------
 const LIVE = ${JSON.stringify(CONFIG, null, 2)};
@@ -132,7 +132,14 @@ swap("</style>", `  .start, .mine { background: var(--paper); border: 1px solid 
   .fail { color: var(--veto); font-weight: 600; }
   .mine { padding: 16px 20px; font-size: 15px; color: var(--ink-2); }
   .mine b { color: var(--ink); }
-  .mine ol { margin: 10px 0 0; padding-left: 20px; }
+  .guide { list-style: none; counter-reset: g; margin: 10px 0 0; padding: 0; }
+  .guide li { counter-increment: g; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-height: 36px; padding: 2px 0 4px 36px; position: relative; }
+  .guide li::before { content: counter(g); position: absolute; left: 0; top: 5px; width: 24px; height: 24px; border-radius: 50%; border: 1.5px solid var(--ink-2); display: grid; place-items: center; font-size: 13px; font-weight: 600; }
+  .guide li.now { color: var(--ink); }
+  .guide li.now::before { background: var(--ink); border-color: var(--ink); color: #fff; }
+  .guide li.done::before { content: "✓"; background: var(--go); border-color: var(--go); color: #fff; }
+  .guide li span { flex: 0 1 auto; }
+  @media (max-width: 880px) { .how { display: none; } .start, .mine { padding: 18px; } }
   .mine .row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-top: 12px; }
   .modes { display: flex; gap: 10px; flex-wrap: wrap; margin: 0 0 8px; }
   .modes button { font: inherit; font-weight: 600; min-height: 48px; padding: 0 18px; border-radius: 12px; border: 1.5px solid var(--rule); background: var(--paper); color: var(--ink); cursor: pointer; }
@@ -162,11 +169,12 @@ swap('<div class="wrap">', `<div class="wrap">
   <div class="console">
   <div class="mine">
     <b>These smart accounts are yours, on Stellar testnet.</b> Their test keys live only in this browser. Try this first:
-    <ol>
-      <li>As the <b>Agent</b>, pick “Injected invoice, 90 XLM” and propose it. It goes on hold.</li>
-      <li>Switch to <b>Guardian</b>, read the reason, and veto it before the timer ends.</li>
-      <li>Back as the <b>Agent</b>, simulate a leaked key. Then, as the <b>Owner</b>, replace the key and unfreeze.</li>
-      <li>Open <b>Keyless mode</b> and try to pay with the agent's key.</li>
+    <ol class="guide" id="guide">
+      <li data-step="propose"><span>As the <b>Agent</b>, propose the injected 90 XLM invoice. It goes on hold.</span></li>
+      <li data-step="veto"><span>As the <b>Guardian</b>, read the reason and veto it before the timer ends.</span></li>
+      <li data-step="drill"><span>As the <b>Agent</b>, simulate a leaked key.</span></li>
+      <li data-step="recover"><span>As the <b>Owner</b>, replace the key and unfreeze.</span></li>
+      <li data-step="keyless"><span>In <b>Keyless mode</b>, try to pay with the agent's key.</span></li>
     </ol>
     <div class="row"><button class="btn quiet" id="restart" type="button">Start over with a new wallet</button> <a href="./">Website</a> <a href="${CONFIG.repo}">Code</a></div>
   </div>
@@ -247,13 +255,12 @@ swap('  4114: "The reason is too long: 140 characters at most.",\n', `  4114: "T
   4116: "That recipient isn't on this rule's own allowlist.",
   4117: "That would go over this rule's own daily budget.",
 `);
-swap('    case "params_updated":', `    case "limits_set": return ["", "The owner set this rule's daily budget and allowlist."];
-    case "params_updated":`);
+swap('    case "veto_window_params_updated":', `    case "limits_set": return ["", "The owner set this rule's daily budget and allowlist."];
+    case "veto_window_params_updated":`);
 swap('  veto_window_installed: ["", "Installed"],', '  limits_set: ["", "Limits set"], veto_window_installed: ["", "Installed"],');
-swap("XLM paid to the shop so far", "XLM the shop has");
 swap('localStorage.getItem("vw-role") || "guardian"', 'localStorage.getItem("vw-role") || "agent"');
 swap('const TOKEN = "__VW_TOKEN__";\n', "");
-swap('S = await (await fetch("/api/state")).json();', "S = await tryState();");
+swap('await (await fetch("/api/state")).json()', "await tryState()");
 swap('await (await fetch(path, { method: "POST", headers: { "content-type": "application/json", "x-vw-token": TOKEN }, body: JSON.stringify(body) })).json()', "await tryCall(path, body)");
 swap("<script>", `<script src="https://cdn.jsdelivr.net/npm/@stellar/stellar-sdk@17.5.0/dist/stellar-sdk.min.js" integrity="sha384-aNdKfB2RHoGc/Ywyjf+Uuen9CehQ/YPSLNiD8kYm1EyaTmGwXOwKeou7PYdo1rqm" crossorigin="anonymous"></script>
 <script>
@@ -267,7 +274,7 @@ return { tryState, tryCall, agentBuys, createWallet, createKeyless, loadWallet,
 </script>
 <script>`);
 // The console starts from try-ui.js, once the extra controls exist.
-swap("setRole(role);\nrefresh();\nsetInterval(refresh, 4000);\n", "");
+swap("[\"amt\", \"memo\"].forEach((id) => $(id).addEventListener(\"input\", syncForm));\nsyncForm();\nsetRole(role);\nrefresh();\nsetInterval(refresh, 4000);\n", "");
 const end = s.lastIndexOf("</script>");
 s = s.slice(0, end) + "\n" + read("try-ui.js") + s.slice(end);
 writeFileSync(path.join(here, "..", "docs", "try.html"), s);

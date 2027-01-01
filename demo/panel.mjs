@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { scValToNative } from "@stellar/stellar-sdk";
 import {
-  addr, errorCode, EXPLORER, i128, invoke, keypair, Refused, server, str, u32, u64, view, XLM,
+  addr, errorCode, EXPLORER, fitMemo, i128, invoke, keypair, Refused, server, str, u32, u64, view, XLM,
 } from "./lib.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -122,7 +122,7 @@ const actions = {
   propose: ({ amount, memo }) =>
     run(`Agent proposes ${amount} XLM`, () =>
       invoke(agent, C.veto_window_policy, "propose",
-        [addr(C.smart_account), u32(RULE), addr(shop), i128(XLM(amount)), str(String(memo ?? "").slice(0, 140))], { signers: [agent] })),
+        [addr(C.smart_account), u32(RULE), addr(shop), i128(XLM(amount)), str(fitMemo(memo))], { signers: [agent] })),
   cancel: ({ id }) =>
     run(`Guardian vetoes #${id}`, () =>
       invoke(guardian, C.veto_window_policy, "cancel",

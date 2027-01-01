@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Live view · Veto Window · guardian console</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 26 26'%3E%3Crect x='2' y='2' width='22' height='22' rx='6' fill='%23fff' stroke='%2314213d' stroke-width='2.4'/%3E%3Cpath d='M8 13.5l3.2 3.2L18.5 9' fill='none' stroke='%2314213d' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Condensed:wght@500;600;700&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;1,400&display=swap" rel="stylesheet">
@@ -15,12 +16,13 @@
     --ink-2: #51607a;     /* secondary text */
     --rule: #d3dae4;      /* lines */
     --hold: #e39b00;      /* waiting */
+    --hold-ink: #9a6200;  /* waiting, as text */
     --hold-soft: #fff4dc;
     --veto: #c8102e;      /* stop */
     --veto-soft: #fde8eb;
-    --go: #1b7f5c;        /* released / paid */
+    --go: #17734f;        /* released / paid */
     --go-soft: #e3f4ec;
-    --focus: #2f6fed;
+    --focus: #1f5bd0;
   }
   * { box-sizing: border-box; }
   html { background: var(--mist); }
@@ -55,7 +57,7 @@
   .how b { color: var(--ink); font-weight: 600; }
 
   /* role switch */
-  .roles { display: inline-flex; background: var(--paper); border: 1px solid var(--rule); border-radius: 12px; padding: 4px; margin: 28px 0 6px; }
+  .roles { position: sticky; top: 8px; z-index: 10; box-shadow: 0 8px 20px -14px rgba(20,33,61,.5); display: inline-flex; background: var(--paper); border: 1px solid var(--rule); border-radius: 12px; padding: 4px; margin: 28px 0 6px; }
   .roles button { border: 0; background: transparent; padding: 9px 18px; border-radius: 9px; font: inherit; font-weight: 500; color: var(--ink-2); cursor: pointer; }
   .roles button[aria-pressed="true"] { background: var(--ink); color: #fff; }
   .role-note { color: var(--ink-2); font-size: 15px; margin: 0 0 18px; min-height: 24px; }
@@ -67,7 +69,7 @@
   /* held payments: the memorable part */
   .held { background: var(--paper); border-radius: 16px; border: 1px solid var(--rule); padding: 22px 24px; margin-bottom: 14px; display: grid; grid-template-columns: 132px 1fr; gap: 4px 22px; }
   .held .countdown { grid-row: span 3; align-self: center; text-align: center; border-right: 1px solid var(--rule); padding-right: 18px; }
-  .countdown .big { display: block; font-size: 56px; font-weight: 700; line-height: 1; color: var(--hold); }
+  .countdown .big { display: block; font-size: 56px; font-weight: 700; line-height: 1; color: var(--hold-ink); }
   .countdown span { font-size: 13px; color: var(--ink-2); }
   .held.ready .countdown .big { color: var(--go); font-size: 34px; }
   .held.expired .countdown .big { color: var(--ink-2); font-size: 30px; }
@@ -103,13 +105,22 @@
   .field input { font: inherit; color: var(--ink); border: 1.5px solid var(--rule); border-radius: 10px; padding: 9px 11px; background: var(--paper); }
   .field .amount input { width: 110px; }
   .field .why { flex: 1; min-width: 200px; }
+  .btn.main { background: var(--ink); color: #fff; }
+  .btn.main:hover { background: #22345c; }
+  .field .invalid { border-color: var(--veto); }
+  .hint { font-size: 14px !important; min-height: 22px; }
+  .hint.bad { color: var(--veto) !important; font-weight: 500; }
+  .field .count { float: right; }
+  .offline { background: var(--hold-soft); border: 1px solid var(--hold); border-radius: 12px; padding: 10px 14px; margin: 0 0 14px; font-size: 15px; }
   .presets { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
   .presets button { font: inherit; font-size: 13px; border: 1px solid var(--rule); background: var(--mist); color: var(--ink); border-radius: 999px; padding: 5px 12px; cursor: pointer; }
   .rules { margin: 10px 0 0; padding-left: 18px; color: var(--ink-2); font-size: 14px; }
 
   /* toast answers the last action */
-  .toast { border-radius: 12px; padding: 12px 16px; margin-bottom: 14px; font-size: 15px; display: none; }
-  .toast.show { display: block; }
+  .toast { position: fixed; left: 50%; bottom: max(20px, env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 30; width: min(620px, calc(100vw - 32px)); max-height: 45vh; overflow-y: auto; border-radius: 12px; padding: 14px 16px; font-size: 15px; display: none; box-shadow: 0 18px 40px -16px rgba(20,33,61,.5); }
+  .toast.show { display: block; animation: rise .22s ease-out; }
+  @keyframes rise { from { opacity: 0; transform: translate(-50%, 12px); } }
+  .toast .next { display: block; margin-top: 10px; }
   .toast.ok { background: var(--go-soft); border: 1px solid var(--go); }
   .toast.bad { background: var(--veto-soft); border: 1px solid var(--veto); }
 
@@ -141,6 +152,17 @@
     .held { grid-template-columns: 1fr; }
     .held .countdown { border-right: 0; padding: 0; text-align: left; grid-row: auto; }
     .money { width: 100%; }
+    /* one column: what the current role can act on comes first */
+    .cols { display: flex; flex-direction: column; align-items: stretch; gap: 0; }
+    .cols > div { display: contents; }
+    .cols > div > * { order: 5; }
+    .holdtitle { order: 2 !important; }
+    #pending { order: 3 !important; margin-bottom: 14px; }
+    .tool { order: 1 !important; }
+    .tool[data-for="guardian"] { order: 4 !important; }
+    .roles { display: flex; }
+    .roles button { flex: 1; padding: 9px 8px; }
+    .state { padding: 20px; }
   }
   /* motion that answers a change (ui-ux-pro-max: 150-300ms, meaning only) */
   .btn, .presets button, .roles button { min-height: 44px; transition: background-color .18s, border-color .18s, transform .12s; }
@@ -177,10 +199,11 @@
     <span class="spacer"></span>
     <div class="money">
       <span><b class="num" id="bal">…</b>XLM in the account</span>
-      <span><b class="num" id="shopbal">…</b>XLM paid to the shop so far</span>
+      <span><b class="num" id="shopbal">…</b>XLM the shop has</span>
     </div>
   </div>
 
+  <p class="offline" id="offline" role="status" hidden></p>
   <p class="live"><b>Read-only live view</b> of the Veto Window demo account on Stellar testnet, read in your browser from the public RPC. No keys here and no buttons that move money: to pay, propose, veto or freeze, run <code>npm run panel</code> from the <a href="https://github.com/Alan021011/veto-window">repo</a>.</p>
   <section class="state" id="state" aria-live="polite" aria-atomic="true">
     <div class="dot" aria-hidden="true"><svg id="stateicon" width="28" height="28" viewBox="0 0 28 28"></svg></div>
@@ -204,7 +227,7 @@
   <div class="cols">
     <div>
       <div class="toast" id="toast" role="status"></div>
-      <h2>On hold <small id="holdcount"></small></h2>
+      <h2 class="holdtitle">On hold <small id="holdcount"></small></h2>
       <div id="pending"><div class="empty">Loading…</div></div>
     </div>
 
@@ -213,9 +236,10 @@
         <h2>Pay as the agent</h2>
         <p>Up to <span class="thr"></span> XLM goes out at once. Larger amounts need a proposal with a reason.</p>
         <div class="field">
-          <label class="amount">Amount (XLM)<input id="amt" type="number" min="1" value="50"></label>
-          <label class="why">Reason the guardian will read<input id="memo" type="text" maxlength="140" value="Invoice 1042, monthly hosting"></label>
+          <label class="amount">Amount (XLM)<input id="amt" type="number" inputmode="decimal" min="0" step="any" value="50" aria-describedby="amthint"></label>
+          <label class="why"><span>Reason the guardian will read <span class="count num" id="memocount"></span></span><input id="memo" type="text" aria-describedby="amthint" value="Invoice 1042, monthly hosting"></label>
         </div>
+        <p class="hint" id="amthint" role="status"></p>
         <div class="field">
           <button class="btn" data-act="pay">Pay the shop now</button>
           <button class="btn" data-act="propose">Propose payment</button>
@@ -247,11 +271,11 @@
 
   <details class="audit">
     <summary>Audit history <span>every Veto Window event of this account, read back from the chain.</span></summary>
-    <div style="overflow-x:auto"><table id="history"><thead><tr><th>Ledger</th><th>Event</th><th>Payment</th><th>Amount</th><th>Reason</th><th>By</th><th>Transaction</th></tr></thead><tbody></tbody></table></div>
+    <div style="overflow-x:auto" tabindex="0" role="region" aria-label="Audit history table"><table id="history"><thead><tr><th>Ledger</th><th>Event</th><th>Payment</th><th>Amount</th><th>Reason</th><th>By</th><th>Transaction</th></tr></thead><tbody></tbody></table></div>
   </details>
 </div>
 
-<script src="https://cdn.jsdelivr.net/npm/@stellar/stellar-sdk@17.5.0/dist/stellar-sdk.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@stellar/stellar-sdk@17.5.0/dist/stellar-sdk.min.js" integrity="sha384-aNdKfB2RHoGc/Ywyjf+Uuen9CehQ/YPSLNiD8kYm1EyaTmGwXOwKeou7PYdo1rqm" crossorigin="anonymous"></script>
 <script>
 // ---------- read-only data, straight from the public RPC ----------
 const LIVE = {
@@ -354,6 +378,55 @@ function setHtml(id, html) {
   if (el.dataset.html !== html) { el.dataset.html = html; el.innerHTML = html; }
 }
 
+/** Same for text: screen readers announce a live region again when it is rewritten. */
+function setText(id, text) {
+  if ($(id).textContent !== text) $(id).textContent = text;
+}
+/** A wait in words: "60 seconds", "3 minutes", "24 hours". */
+function span(ledgers) {
+  const s = ledgers * SEC_PER_LEDGER;
+  if (s < 120) return `${s} seconds`;
+  if (s < 7200) return `${Math.round(s / 60)} minutes`;
+  return s < 172800 ? `${Math.round(s / 3600)} hours` : `${Math.round(s / 86400)} days`;
+}
+/** Roughly when a ledger closes, on the reader's clock. */
+function clock(ledger) {
+  const ms = (ledger - S.ledger) * SEC_PER_LEDGER * 1000;
+  const style = Math.abs(ms) > 72000000 ? { dateStyle: "medium", timeStyle: "short" } : { timeStyle: "short" };
+  return new Date(Date.now() + ms).toLocaleString([], style);
+}
+
+// The form says what will happen before anything is sent.
+const memoBytes = () => new TextEncoder().encode($("memo").value).length;
+function syncForm() {
+  const pay = document.querySelector('[data-act="pay"]'), propose = document.querySelector('[data-act="propose"]');
+  const raw = $("amt").value, a = Number(raw), size = memoBytes();
+  const badAmount = raw === "" || !(a >= 0.0000001), badMemo = size > 140;
+  $("memocount").textContent = `${size}/140`;
+  $("amt").classList.toggle("invalid", badAmount);
+  $("amt").setAttribute("aria-invalid", String(badAmount));
+  $("memo").classList.toggle("invalid", badMemo);
+  $("memo").setAttribute("aria-invalid", String(badMemo));
+  document.querySelectorAll('[data-act="pay"], [data-act="pay-stranger"], [data-act="propose"], [data-try="stranger"]').forEach((b) => {
+    if (!b.querySelector(".spin")) b.disabled = badAmount || (badMemo && b !== pay && b.dataset.act !== "pay-stranger");
+  });
+  let hint = "";
+  const limit = S ? Number(S.config.threshold) / 1e7 : null;
+  const large = limit !== null && a > limit;
+  if (badAmount) hint = "Enter an amount above 0.";
+  else if (badMemo) hint = `The reason is ${size - 140} bytes too long. Accents and emoji count for more than one.`;
+  else if (S?.frozen) hint = "The agent is frozen, so the contract will refuse this until the owner unfreezes it.";
+  else if (S && a > Number(S.balance) / 1e7) hint = `The account only holds ${xlm(S.balance)} XLM, so this would fail.`;
+  else if (S && large) {
+    const c = S.config, tier = c.tiers.filter((t) => a > Number(t.above) / 1e7).map((t) => t.delay_ledgers);
+    hint = `Has to be proposed first. It will wait about ${span(Math.max(c.delay_ledgers, ...tier))}.`;
+  } else if (S) hint = "Small enough to go out at once.";
+  $("amthint").classList.toggle("bad", badAmount || badMemo);
+  setText("amthint", hint);
+  pay.classList.toggle("main", limit !== null && !large);
+  propose.classList.toggle("main", large);
+}
+
 function who(addr) {
   if (!addr) return "";
   if (S && addr === S.shop) return "the shop";
@@ -380,12 +453,28 @@ function toast(kind, html) {
   if (kind !== "bad") toast.timer = setTimeout(() => t.classList.remove("show"), 12000);
 }
 
-let lastMood = "";
+let lastMood = "", asked = 0, shown = 0, misses = 0;
+const PAGE_TITLE = document.title;
 async function refresh() {
+  const turn = ++asked;
   try {
-    S = await liveSnapshot();
+    const next = await liveSnapshot();
+    if (!next.config) throw new Error(next.error ?? "no state");
+    if (turn < shown) return; // a slow answer must not overwrite a newer one
+    shown = turn;
+    S = next;
     fetchedAt = Date.now();
-  } catch { return; }
+    misses = 0;
+    $("offline").hidden = true;
+  } catch {
+    if (++misses >= 3) {
+      $("offline").hidden = false;
+      setText("offline", S
+        ? "Can't read Stellar right now. This screen may be out of date, and the timers are estimates. Retrying."
+        : "Can't read Stellar right now. Retrying.");
+    }
+    return;
+  }
   const c = S.config;
   $("acct").textContent = short(S.contracts.smart_account);
   $("acct").href = `${S.explorer}/contract/${S.contracts.smart_account}`;
@@ -393,7 +482,7 @@ async function refresh() {
   $("shopbal").textContent = xlm(S.shopBalance);
   document.querySelectorAll(".thr").forEach((e) => (e.textContent = xlm(c.threshold)));
   $("how1").textContent = `(up to ${xlm(c.threshold)} XLM, still inside the daily limit).`;
-  $("how2").textContent = `for about ${c.delay_ledgers * SEC_PER_LEDGER} seconds${c.tiers.length ? `, longer above ${xlm(c.tiers[0].above)} XLM` : ""}.`;
+  $("how2").textContent = `for about ${span(c.delay_ledgers)}${c.tiers.length ? `, longer above ${xlm(c.tiers[0].above)} XLM` : ""}.`;
 
   const open = S.pending.filter((p) => S.ledger <= p.expiry_ledger);
   const st = $("state");
@@ -405,36 +494,38 @@ async function refresh() {
   if (S.frozen) {
     st.className = "state frozen" + (st.classList.contains("changed") ? " changed" : "");
     $("stateicon").innerHTML = ICON.frozen;
-    $("headline").textContent = "Frozen. The agent can't pay anything.";
-    $("subline").textContent = "A guardian used the emergency stop. Every payment is refused, small ones too, until the owner unfreezes the agent.";
+    setText("headline", "Frozen. The agent can't pay anything.");
+    setText("subline", "A guardian used the emergency stop. Every payment is refused, small ones too, until the owner unfreezes the agent.");
   } else if (open.length) {
     st.className = "state hold" + (st.classList.contains("changed") ? " changed" : "");
     $("stateicon").innerHTML = ICON.hold;
     const total = open.reduce((s, p) => s + BigInt(p.amount), 0n);
-    $("headline").textContent = `${open.length === 1 ? "One payment" : open.length + " payments"} on hold, ${xlm(total)} XLM`;
-    $("subline").textContent = "Read the reason before the timer ends. Any guardian can veto; if nobody does, it pays once.";
+    setText("headline", `${open.length === 1 ? "One payment" : open.length + " payments"} on hold, ${xlm(total)} XLM`);
+    setText("subline", "Read the reason before the timer ends. Any guardian can veto; if nobody does, it pays once.");
   } else {
     st.className = "state" + (st.classList.contains("changed") ? " changed" : "");
     $("stateicon").innerHTML = ICON.go;
-    $("headline").textContent = "Protected. Nothing is waiting.";
-    $("subline").textContent = `The agent pays up to ${xlm(c.threshold)} XLM on its own. Anything larger will show up here first, with its reason and a timer.`;
+    setText("headline", "Protected. Nothing is waiting.");
+    setText("subline", `The agent pays up to ${xlm(c.threshold)} XLM on its own. Anything larger will show up here first, with its reason and a timer.`);
   }
 
+  document.title = S.frozen ? `Frozen · ${PAGE_TITLE}` : open.length ? `(${open.length}) on hold · ${PAGE_TITLE}` : PAGE_TITLE;
   setHtml("stopbox", S.frozen
     ? `<p>The agent is frozen. Only the owner can lift it.</p>`
     : `<p>If the agent key leaked, delete every payment on hold and freeze the agent, small payments included. Only the owner can undo it.</p>
        <button class="btn veto" data-act="stop">Freeze the agent</button>`);
   setHtml("ownerbox", S.frozen
     ? `<p>A guardian froze the agent. Rotate the agent key first if it leaked, then lift the freeze.</p><button class="btn go" data-act="unfreeze">Unfreeze the agent</button>`
-    : `<p>Release a payment you have checked from its card on the left. The rules for this agent:</p>`);
+    : `<p>Release a payment you have checked from its card under “On hold”. The rules for this agent:</p>`);
   setHtml("rules", `
     <li>Up to ${xlm(c.threshold)} XLM: paid at once.</li>
-    <li>Larger: waits ${c.delay_ledgers} ledgers (about ${c.delay_ledgers * SEC_PER_LEDGER} s).</li>
-    ${c.tiers.map((t) => `<li>Above ${xlm(t.above)} XLM: waits ${t.delay_ledgers} ledgers (about ${t.delay_ledgers * SEC_PER_LEDGER} s).</li>`).join("")}
+    <li>Larger: waits about ${span(c.delay_ledgers)} (${c.delay_ledgers} ledgers).</li>
+    ${c.tiers.map((t) => `<li>Above ${xlm(t.above)} XLM: waits about ${span(t.delay_ledgers)} (${t.delay_ledgers} ledgers).</li>`).join("")}
     <li>${c.guardians.length} guardian${c.guardians.length > 1 ? "s" : ""}: ${c.guardians.map(short).join(", ")}.</li>
-    <li>A released payment stays valid ${c.expiry_ledgers} ledgers, once, for that recipient and amount.</li>`);
+    <li>A released payment stays valid about ${span(c.expiry_ledgers)}, once, for that recipient and amount.</li>`);
 
   $("holdcount").textContent = open.length ? `${open.length}` : "";
+  syncForm();
   renderPending();
   renderStory();
   renderHistory();
@@ -479,7 +570,7 @@ function renderPending() {
           <div class="countdown"><span class="big" data-left>${expired ? "Expired" : ready ? "Ready" : ""}</span><span data-leftlabel>${expired ? "can't be paid" : ready ? "no veto came" : "seconds to veto"}</span></div>
           <div class="what"><span class="num">${xlm(p.amount)} XLM</span> <span class="to">to ${who(p.to)}</span></div>
           <div class="reason ${p.memo ? "" : "none"}">${p.memo ? "“" + esc(p.memo) + "”" : "No reason given"}</div>
-          <div class="meta">Payment ${p.id}, releases at ledger ${p.unlock_ledger.toLocaleString()}, expires at ${p.expiry_ledger.toLocaleString()}</div>
+          <div class="meta">Payment ${p.id}. ${expired ? `Expired about ${clock(p.expiry_ledger)}` : `${ready ? "Released" : "Releases"} about ${clock(p.unlock_ledger)}, expires about ${clock(p.expiry_ledger)}`}</div>
           <div class="track"><i data-track></i></div>
           ${acts.length ? `<div class="acts">${acts.join("")}</div>` : ""}
         </article>`;
@@ -497,7 +588,8 @@ function tick() {
       continue;
     }
     const left = secondsLeft(p), total = totalDelay(p);
-    el.querySelector("[data-left]").textContent = left;
+    el.querySelector("[data-left]").textContent = left > 90 ? `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}` : left || "…";
+    el.querySelector("[data-leftlabel]").textContent = left > 90 ? "minutes to veto" : left ? "seconds to veto" : "about to be released";
     el.classList.toggle("urgent", left <= 10);
     el.querySelector("[data-track]").style.width = Math.min(100, 100 * (total - left) / total) + "%";
   }
@@ -518,7 +610,7 @@ function sentence(ev) {
     case "emergency_stop": return ["veto", `Guardian ${short(d.guardian)} <b>froze the agent</b> and deleted ${d.cancelled} payment${d.cancelled === 1 ? "" : "s"} on hold.`];
     case "unfrozen": return ["go", `The owner unfroze the agent.`];
     case "veto_window_installed": return ["", `Veto Window was switched on for this account.`];
-    case "params_updated": return ["", `The owner changed the rules.`];
+    case "veto_window_params_updated": return ["", `The owner changed the rules.`];
     default: return ["", ev.name];
   }
 }
@@ -541,7 +633,7 @@ const EVENT_LABEL = {
   proposed: ["t-hold", "Proposed"], cancelled: ["t-veto", "Vetoed"], executed: ["t-go", "Paid after wait"],
   small_payment_allowed: ["t-go", "Small payment"], approved_early: ["t-go", "Released early"],
   emergency_stop: ["t-veto", "Emergency stop"], unfrozen: ["t-go", "Unfrozen"],
-  veto_window_installed: ["", "Installed"], params_updated: ["", "Rules changed"], veto_window_uninstalled: ["", "Uninstalled"],
+  veto_window_installed: ["", "Installed"], veto_window_params_updated: ["", "Rules changed"], veto_window_uninstalled: ["", "Uninstalled"],
 };
 let historyKey = "";
 function renderHistory() {
@@ -550,7 +642,7 @@ function renderHistory() {
   historyKey = key;
   document.querySelector("#history tbody").innerHTML = S.feed.map((f) => {
     const d = f.data ?? {}, [cls, label] = EVENT_LABEL[f.name] ?? ["", f.name];
-    const by = d.guardian ? short(d.guardian) : f.name === "proposed" || f.name === "small_payment_allowed" ? "agent" : ["approved_early", "unfrozen", "params_updated"].includes(f.name) ? "owner" : "";
+    const by = d.guardian ? short(d.guardian) : f.name === "proposed" || f.name === "small_payment_allowed" ? "agent" : ["approved_early", "unfrozen", "veto_window_params_updated", "limits_set"].includes(f.name) ? "owner" : "";
     return `<tr><td class="num">${f.ledger.toLocaleString()}</td><td class="${cls}">${label}</td><td>${d.id ?? ""}</td>
       <td class="num">${d.amount !== undefined ? xlm(d.amount) + " XLM" : d.cancelled !== undefined ? d.cancelled + " deleted" : ""}</td>
       <td class="r">${esc(d.memo)}</td><td>${by}</td><td><a target="_blank" rel="noopener" href="${S.explorer}/tx/${f.tx}">${f.tx.slice(0, 10)}…</a></td></tr>`;
@@ -575,16 +667,22 @@ async function act(path, body, btn, done) {
   try {
     const r = await (await fetch(path, { method: "POST", headers: { "content-type": "application/json", "x-vw-token": TOKEN }, body: JSON.stringify(body) })).json();
     if (r.ok) {
-      toast("ok", `${esc(done ?? r.label)}. <a target="_blank" rel="noopener" href="${r.link}">See transaction</a>`);
+      const next = path === "/api/propose" ? `<button class="btn next" type="button" data-role="guardian">Look at it as the guardian</button>` : "";
+      toast("ok", `${esc(done ?? r.label)}. <a target="_blank" rel="noopener" href="${r.link}">See transaction</a>${next}`);
     } else if (r.refused) {
-      toast("bad", `<b>Refused by the contract (#${r.code}).</b> ${REFUSAL[r.code] ?? esc(r.error)}`);
+      const next = r.code === 4106 && path === "/api/pay" && !body.to && body.amount === Number($("amt").value)
+        ? `<button class="btn next" type="button" data-act="propose">Propose it instead</button>` : "";
+      toast("bad", `<b>Refused by the contract${r.code ? ` (#${r.code})` : ""}.</b> ${REFUSAL[r.code] ?? esc(r.error)}${next}`);
     } else {
       toast("bad", `<b>${esc(r.label)} failed.</b> ${esc(r.error)}`);
     }
     return r;
+  } catch (e) {
+    toast("bad", `<b>That did not reach Stellar.</b> ${esc(e.message)}. Try again.`);
   } finally {
     btn.disabled = false;
     btn.innerHTML = label;
+    syncForm();
     refresh();
   }
 }
@@ -592,11 +690,15 @@ async function act(path, body, btn, done) {
 document.addEventListener("click", async (e) => {
   const b = e.target.closest("button");
   if (!b) return;
-  if (b.dataset.role) return setRole(b.dataset.role);
+  if (b.dataset.role) {
+    setRole(b.dataset.role);
+    if (b.closest(".toast")) { $("toast").classList.remove("show"); $("pending").scrollIntoView({ block: "center" }); }
+    return;
+  }
   if (b.dataset.preset) {
     const [a, m] = PRESETS[b.dataset.preset];
     $("amt").value = a; $("memo").value = m;
-    return;
+    return syncForm();
   }
   const amount = Number($("amt").value);
   if (b.dataset.act === "pay") act("/api/pay", { amount }, b, `Paid ${amount} XLM to the shop`);
@@ -613,6 +715,8 @@ document.addEventListener("click", async (e) => {
   }
 });
 
+["amt", "memo"].forEach((id) => $(id).addEventListener("input", syncForm));
+syncForm();
 setRole(role);
 refresh();
 setInterval(refresh, 4000);

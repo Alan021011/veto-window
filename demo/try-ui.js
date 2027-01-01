@@ -2,6 +2,44 @@
 // wallet, keyless mode, replacing a leaked key, and paying for an API. Inlined
 // by build-live.mjs at the end of the console's own script.
 
+// ---------- the guided tour: steps tick themselves from chain events ----------
+const GUIDE_STORE = "vw-try-guide";
+const guideDone = new Set(JSON.parse(localStorage.getItem(GUIDE_STORE) || "[]"));
+const GUIDE = {
+  propose: { role: "agent", preset: "inject", target: '[data-act="propose"]', seen: (n) => n.has("proposed") },
+  veto: { role: "guardian", target: "#pending", seen: (n) => n.has("cancelled") },
+  drill: { role: "agent", target: '[data-try="drill"]', seen: (n) => n.has("emergency_stop") },
+  recover: { role: "owner", target: '[data-try="rotate"]', seen: (n) => n.has("veto_window_params_updated") && n.has("unfrozen") },
+  keyless: { role: "agent", mode: "keyless", target: '[data-try="signed"]' },
+};
+let guideKey = "";
+function updateGuide() {
+  if (S && S.mode === "normal") {
+    const names = new Set(S.feed.map((f) => f.name));
+    for (const [k, g] of Object.entries(GUIDE)) if (g.seen?.(names)) guideDone.add(k);
+  }
+  const key = [...guideDone].sort().join();
+  if (key === guideKey && guideKey) return;
+  guideKey = key || "none";
+  localStorage.setItem(GUIDE_STORE, JSON.stringify([...guideDone]));
+  const now = Object.keys(GUIDE).find((k) => !guideDone.has(k));
+  for (const li of $("guide").children) {
+    const k = li.dataset.step;
+    li.className = guideDone.has(k) ? "done" : k === now ? "now" : "";
+    li.querySelector("button")?.remove();
+    if (k === now) li.insertAdjacentHTML("beforeend", `<button class="btn quiet" type="button" data-go="${k}">Take me there</button>`);
+  }
+}
+async function goTo(k) {
+  const g = GUIDE[k], m = g.mode ?? "normal";
+  if (tryMode() !== m) await showMode(m);
+  setRole(g.role);
+  if (g.preset) { [$("amt").value, $("memo").value] = PRESETS[g.preset]; syncForm(); }
+  const el = m === "keyless" && !hasKeyless() ? $("createkeyless") : document.querySelector(g.target);
+  el.scrollIntoView({ block: "center", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  el.focus?.({ preventScroll: true });
+}
+
 // ---------- normal / keyless ----------
 const MODE_TEXT = {
   normal: "The agent's key can pay small amounts by itself. Larger payments wait for a veto.",
@@ -16,18 +54,19 @@ const isKeyless = () => tryMode() === "keyless";
 
 /** Runs at the end of every refresh(): what reads differently in keyless mode. */
 function afterRefresh() {
+  updateGuide();
   if (!S || S.mode !== "keyless") return;
   const budget = xlm(S.limits.max_per_window);
   $("how1").parentElement.innerHTML = `<b>The agent announces every payment</b> <span id="how1">with a reason. Its key cannot pay.</span>`;
   $("how2").parentElement.innerHTML = `<b>Every payment waits in public,</b> small ones too, <span id="how2"></span>`;
-  $("how2").textContent = `for about ${S.config.delay_ledgers * SEC_PER_LEDGER} seconds.`;
+  $("how2").textContent = `for about ${span(S.config.delay_ledgers)}.`;
   if (!S.frozen && !S.pending.some((p) => S.ledger <= p.expiry_ledger)) {
     $("headline").textContent = "The agent's key can't pay from here.";
     $("subline").textContent = "Only a payment that was announced, waited in public and was not vetoed can go out.";
   }
   setHtml("rules", `
     <li><b>${S.signers} signers</b> on the payment rule, read from the chain just now.</li>
-    <li>Every payment waits ${S.config.delay_ledgers} ledgers (about ${S.config.delay_ledgers * SEC_PER_LEDGER} s), small ones too.</li>
+    <li>Every payment waits about ${span(S.config.delay_ledgers)} (${S.config.delay_ledgers} ledgers), small ones too.</li>
     <li>At most ${budget} XLM a day can leave, even if nobody is watching.</li>
     <li>Only ${S.limits.recipients.map(who).join(", ")} can be paid.</li>
     <li>These limits live in the Veto Window contract. Only you, the owner, can change them.</li>`);
@@ -86,6 +125,7 @@ $("createkeyless").addEventListener("click", async () => {
 $("restart").addEventListener("click", () => {
   if (!confirm("Forget these test wallets and create new ones? Their test keys are deleted from this browser.")) return;
   forgetWallet();
+  localStorage.removeItem(GUIDE_STORE);
   location.reload();
 });
 
@@ -105,6 +145,8 @@ async function buy(path, btn) {
 document.addEventListener("click", (e) => {
   const b = e.target.closest("button");
   if (!b) return;
+  if (b.dataset.go) return goTo(b.dataset.go);
+  if (b.dataset.try === "signed") { guideDone.add("keyless"); updateGuide(); }
   if (b.dataset.mode) return showMode(b.dataset.mode);
   if (b.dataset.api) return buy(b.dataset.api, b);
   const amount = Number($("amt").value);
@@ -119,6 +161,8 @@ document.addEventListener("click", (e) => {
   }
 });
 
+["amt", "memo"].forEach((id) => $(id).addEventListener("input", syncForm));
+syncForm();
 setRole(role);
 if (loadWallet()) enter();
 setInterval(refresh, 4000);
