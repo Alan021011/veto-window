@@ -7,6 +7,7 @@
 // or as the guardian (veto). Keys stay in the local `stellar keys` store and
 // are only used by this server, which listens on 127.0.0.1 only.
 import { createServer } from "node:http";
+import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
@@ -155,15 +156,28 @@ async function snapshot() {
 
 // ---------- http ----------
 
-const html = () => readFileSync(path.join(here, "panel.html"), "utf8");
+// Only this page may act: every POST needs the random token embedded in the
+// page, a same-origin Origin (when the browser sends one) and a local Host
+// header, which blocks cross-site requests and DNS rebinding.
+const TOKEN = randomBytes(24).toString("hex");
+const LOCAL_HOSTS = new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`]);
+const html = () => readFileSync(path.join(here, "panel.html"), "utf8").replace("__VW_TOKEN__", TOKEN);
+function allowed(req) {
+  if (!LOCAL_HOSTS.has(req.headers.host)) return false;
+  const origin = req.headers.origin;
+  if (origin && !LOCAL_HOSTS.has(origin.replace(/^http:\/\//, ""))) return false;
+  return req.headers["x-vw-token"] === TOKEN;
+}
 
 createServer(async (req, res) => {
   try {
+    if (!LOCAL_HOSTS.has(req.headers.host)) return send(res, 403, "forbidden", "text/plain");
     if (req.method === "GET" && req.url === "/") return send(res, 200, html(), "text/html");
     if (req.method === "GET" && req.url === "/api/state") return send(res, 200, JSON.stringify(await snapshot()));
     if (req.method === "GET" && req.url === "/api/history.csv") return send(res, 200, historyCsv(), "text/csv");
     const m = /^\/api\/(pay|propose|cancel|approve|stop|unfreeze)$/.exec(req.url);
     if (req.method === "POST" && m) {
+      if (!allowed(req)) return send(res, 403, JSON.stringify({ ok: false, error: "forbidden: reload the panel" }));
       const body = JSON.parse((await readBody(req)) || "{}");
       const out = await actions[m[1]](body);
       await pollEvents();

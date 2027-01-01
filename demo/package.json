@@ -9,7 +9,8 @@
     "panel": "node panel.mjs",
     "agent": "node agent.mjs",
     "watch": "node watch.mjs",
-    "attack": "node attack.mjs"
+    "attack": "node attack.mjs",
+    "paid-api": "node paid-api.mjs"
   },
   "engines": {
     "node": ">=20"

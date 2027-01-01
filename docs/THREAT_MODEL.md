@@ -67,13 +67,14 @@ v0.3 adds an emergency stop (T19, T20) and a model-based random test that checks
 | T16 | One guardian is asleep, offline or lost its key | up to 5 guardians; any one of them can veto; none of them can propose, approve or change anything; the list is validated (non-empty, distinct, never the agent) | yes |
 | T17 | A fast-track path becomes a bypass | only the smart account itself (its admin rule) can `approve`; the agent rule is scoped to the token contract, so the agent cannot authorize a call to the policy; fast-track never extends the expiry and the payment is still single-use and exact | yes |
 | T18 | A very large payment gets the same short wait as a medium one | optional delay tiers: amounts above each tier wait at least that tier's delay; tiers must increase and never be shorter than the base delay | yes |
-| T19 | The agent key leaks and the attacker drains the account with many small payments, or queues large ones faster than guardians can veto | `emergency_stop`: any guardian deletes every open proposal and freezes the rule, so even payments under the threshold are refused; only the account (admin rule) can `unfreeze` | yes |
+| T19 | The agent key leaks and the attacker drains the account with many small payments, or queues large ones faster than guardians can veto | `emergency_stop`: any guardian deletes every open proposal and freezes the rule, so even payments under the threshold are refused; only the account (admin rule) can `unfreeze`. Someone must trigger it: `watch.mjs` does so automatically on a burst of proposals or of small payments (off chain), and the owner then rotates the key on both the smart-account rule and Veto Window (`npm run attack` shows it on testnet). Payments made before the freeze are not undone; `spending_limit` caps them | yes (contract); drill on testnet |
 | T20 | A malicious or careless guardian abuses its power | a guardian can only stop payments (veto, emergency stop), never make, speed up or redirect one; the worst it can do is freeze the agent, which the owner undoes with `unfreeze` and fixes by replacing the guardian with `set_params` | yes (by design) |
 
 ## Out of scope (stated in the README)
 
 - Not audited; testnet only.
-- The guardian must actually watch the events. In this version the demo watches from a script.
+- The guardian must actually watch the events. In this version a local script (`watch.mjs`) watches; it is not an always-on service.
+- Storage lifetime: the config, the open-proposal index and the frozen flag are kept alive past the longest possible proposal (max delay + max expiry); tested in `longest_proposal_outlives_nothing_it_depends_on` and `frozen_flag_outlives_the_longest_proposal`.
 - No AI or TEE judging.
 - No keyless account through NEAR Chain Signatures (planned future work).
 

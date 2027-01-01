@@ -14,9 +14,16 @@
 //       VW_VETO_ABOVE=<xlm>     veto every proposal above this amount
 //       VW_BURST=<n>            emergency stop when n proposals arrive
 //       VW_BURST_LEDGERS=<l>    within l ledgers (default 60, ~5 min)
+//       VW_SMALL_BURST=<n>      emergency stop when n small (instant) payments
+//       VW_SMALL_VOLUME=<xlm>   or this much in small payments happen within
+//                               the same VW_BURST_LEDGERS window: a leaked key
+//                               can drain below the threshold too
 //
-// The guardian can only stop payments, so a wrong rule costs a delay, never
-// money. Keys come from the local `stellar keys` store, like the other scripts.
+// On start it reads the open proposals from the contract (get_pending), so a
+// proposal made while the watcher was down is still announced and checked.
+//
+// The guardian can only stop payments, so a wrong rule never costs money,
+// but it can stop the agent (even small payments) until the owner unfreezes. Keys come from the local `stellar keys` store, like the other scripts.
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
@@ -43,11 +50,15 @@ export function startWatcher(opts = {}) {
   const vetoAbove = opts.vetoAbove ?? (process.env.VW_VETO_ABOVE ? Number(process.env.VW_VETO_ABOVE) : null);
   const burst = opts.burst ?? (process.env.VW_BURST ? Number(process.env.VW_BURST) : null);
   const burstLedgers = opts.burstLedgers ?? Number(process.env.VW_BURST_LEDGERS ?? 60);
+  const smallBurst = opts.smallBurst ?? (process.env.VW_SMALL_BURST ? Number(process.env.VW_SMALL_BURST) : null);
+  const smallVolume = opts.smallVolume ?? (process.env.VW_SMALL_VOLUME ? Number(process.env.VW_SMALL_VOLUME) : null);
   const log = opts.log ?? ((line) => console.log(line));
 
   const alerts = [];
   const seen = new Set();
+  const seenIds = new Set(); // proposal ids already announced
   const recent = []; // ledgers of recent proposals
+  const recentSmall = []; // [ledger, xlm] of recent small payments
   let frozen = false;
   let running = true;
   let cursor = null;
@@ -91,20 +102,39 @@ export function startWatcher(opts = {}) {
     }
   }
 
+  async function freeze(reason) {
+    frozen = true;
+    await alert(`RULE: ${reason}, looks like a leaked agent key`, { urgent: true });
+    await act("guardian EMERGENCY STOP: all proposals deleted, agent frozen", "emergency_stop", []);
+  }
+
+  async function onProposal(d, ledger, { late = false } = {}) {
+    await alert(`${late ? "open proposal (made while the watcher was off)" : "proposal"} #${d.id}: ${xlm(d.amount)} XLM to ${short(d.to)} "${d.memo}", unlocks at ledger ${d.unlock_ledger}. Veto before then if it looks wrong.`, { urgent: true });
+    if (vetoAbove !== null && !frozen && xlm(d.amount) > vetoAbove) {
+      await act(`guardian vetoes #${d.id} (above ${vetoAbove} XLM)`, "cancel", [u64(d.id)]);
+    }
+  }
+
   async function onEvent(name, d, ledger) {
-    if (name === "proposed") {
+    if (name === "small_payment_allowed") {
+      recentSmall.push([ledger, xlm(d.amount)]);
+      while (recentSmall.length && recentSmall[0][0] < ledger - burstLedgers) recentSmall.shift();
+      const volume = recentSmall.reduce((t, [, a]) => t + a, 0);
+      await alert(`small payment: ${xlm(d.amount)} XLM to ${short(d.to)} (${recentSmall.length} for ${volume} XLM in the last ${burstLedgers} ledgers)`);
+      if (!frozen && ((smallBurst && recentSmall.length >= smallBurst) || (smallVolume !== null && volume >= smallVolume))) {
+        await freeze(`${recentSmall.length} small payments for ${volume} XLM in ${burstLedgers} ledgers`);
+      }
+    } else if (name === "proposed") {
+      seenIds.add(String(d.id));
       await alert(`proposal #${d.id}: ${xlm(d.amount)} XLM to ${short(d.to)} "${d.memo}", unlocks at ledger ${d.unlock_ledger}. Veto before then if it looks wrong.`, { urgent: true });
       recent.push(ledger);
       while (recent.length && recent[0] < ledger - burstLedgers) recent.shift();
       if (burst && !frozen && recent.length >= burst) {
-        frozen = true;
-        await alert(`RULE: ${recent.length} proposals in ${burstLedgers} ledgers, looks like a leaked agent key`, { urgent: true });
-        await act("guardian EMERGENCY STOP: all proposals deleted, agent frozen", "emergency_stop", []);
+        await alert(`proposal #${d.id}: ${xlm(d.amount)} XLM to ${short(d.to)} "${d.memo}"`, { urgent: true });
+        await freeze(`${recent.length} proposals in ${burstLedgers} ledgers`);
         return;
       }
-      if (vetoAbove !== null && !frozen && xlm(d.amount) > vetoAbove) {
-        await act(`guardian vetoes #${d.id} (above ${vetoAbove} XLM)`, "cancel", [u64(d.id)]);
-      }
+      await onProposal(d, ledger);
     } else if (name === "cancelled") {
       await alert(`proposal #${d.id} vetoed by ${short(d.guardian)}`);
     } else if (name === "executed") {
@@ -117,6 +147,7 @@ export function startWatcher(opts = {}) {
     } else if (name === "unfrozen") {
       frozen = false;
       recent.length = 0;
+      recentSmall.length = 0;
       await alert("rule unfrozen by the owner");
     }
   }
@@ -124,24 +155,41 @@ export function startWatcher(opts = {}) {
   const done = (async () => {
     cursor = (await server.getLatestLedger()).sequence;
     frozen = await isFrozen();
+    // Catch up on proposals made while the watcher was off.
+    try {
+      const { view } = await import("./lib.mjs");
+      const open = await view(guardian, C.veto_window_policy, "get_pending", [addr(C.smart_account), u32(RULE)]);
+      for (const p of open) {
+        seenIds.add(String(p.id));
+        await onProposal(p, cursor, { late: true });
+      }
+    } catch (e) {
+      log(`[watch] could not read open proposals: ${e.message}`);
+    }
     log(`[watch] watching ${short(C.smart_account)} rule ${RULE} from ledger ${cursor}` +
       `${vetoAbove !== null ? `, veto above ${vetoAbove} XLM` : ""}` +
       `${burst ? `, emergency stop at ${burst} proposals / ${burstLedgers} ledgers` : ""}` +
+      `${smallBurst ? `, emergency stop at ${smallBurst} small payments / ${burstLedgers} ledgers` : ""}` +
+      `${smallVolume !== null ? `, or ${smallVolume} XLM of small payments` : ""}` +
       `${ntfyTopic ? ", phone alerts on (ntfy)" : ""}${webhook ? ", webhook on" : ""}${frozen ? " (rule is frozen)" : ""}`);
     while (running) {
       try {
         const latest = (await server.getLatestLedger()).sequence;
-        const res = await server.getEvents({
-          startLedger: cursor,
-          filters: [{ type: "contract", contractIds: [C.veto_window_policy] }],
-          limit: 100,
-        });
-        for (const ev of res.events) {
-          if (seen.has(ev.id)) continue;
-          seen.add(ev.id);
-          const account = ev.topic[1] ? scValToNative(ev.topic[1]) : null;
-          if (account !== C.smart_account) continue;
-          await onEvent(scValToNative(ev.topic[0]), scValToNative(ev.value), ev.ledger);
+        const filters = [{ type: "contract", contractIds: [C.veto_window_policy] }];
+        let res = await server.getEvents({ startLedger: cursor, filters, limit: 100 });
+        for (;;) {
+          for (const ev of res.events) {
+            if (seen.has(ev.id)) continue;
+            seen.add(ev.id);
+            const account = ev.topic[1] ? scValToNative(ev.topic[1]) : null;
+            if (account !== C.smart_account) continue;
+            const name = scValToNative(ev.topic[0]);
+            const d = scValToNative(ev.value);
+            if (name === "proposed" && seenIds.has(String(d.id))) continue; // announced at start
+            await onEvent(name, d, ev.ledger);
+          }
+          if (res.events.length < 100) break; // page not full: caught up
+          res = await server.getEvents({ cursor: res.cursor, filters, limit: 100 });
         }
         cursor = Math.max(cursor, latest - 1);
       } catch (e) {

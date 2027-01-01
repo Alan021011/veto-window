@@ -17,7 +17,7 @@ use soroban_sdk::{
 use stellar_accounts::smart_account::{ContextRule, ContextRuleType, Signer};
 
 use crate::{
-    storage::{VetoWindowStorageKey, MAX_GUARDIANS, MAX_MEMO_LEN, MAX_OPEN_PROPOSALS, MIN_DELAY_LEDGERS},
+    storage::{self, VetoWindowStorageKey, MAX_GUARDIANS, MAX_MEMO_LEN, MAX_OPEN_PROPOSALS, MIN_DELAY_LEDGERS},
     DelayTier, VetoWindow, VetoWindowAccountParams, VetoWindowClient, VetoWindowError,
 };
 
@@ -965,4 +965,40 @@ fn proposal_reason_is_bounded() {
         f.c.try_propose(&f.account, &RULE_ID, &to, &BIG, &long),
         Err(Ok(err(VetoWindowError::MemoTooLong)))
     );
+}
+
+// ---------- storage lifetime ----------
+
+
+#[test]
+fn longest_proposal_outlives_nothing_it_depends_on() {
+    // Max delay and max expiry: the index, config and frozen flag must still be
+    // live when the proposal is paid near the end of its expiry window.
+    let f = F::new();
+    let mut p = f.params();
+    p.delay_ledgers = storage::MAX_DELAY_LEDGERS;
+    p.expiry_ledgers = storage::MAX_EXPIRY_LEDGERS;
+    f.c.install(&p, &f.rule, &f.account);
+    let id = f.propose(&f.shop, THRESHOLD + 1);
+    let pending = f.c.get_pending(&f.account, &RULE_ID);
+    assert_eq!(pending.get(0).unwrap().id, id);
+    let last = pending.get(0).unwrap().expiry_ledger;
+    f.e.as_contract(&f.policy, || {
+        let st = f.e.storage().persistent();
+        let left = last - f.now();
+        assert!(st.get_ttl(&storage::VetoWindowStorageKey::Open(f.account.clone(), RULE_ID)) >= left);
+        assert!(st.get_ttl(&storage::VetoWindowStorageKey::Config(f.account.clone(), RULE_ID)) >= left);
+    });
+    f.advance(last - f.now() - 1);
+    assert_eq!(f.pay(&f.shop, THRESHOLD + 1), Ok(()));
+}
+
+#[test]
+fn frozen_flag_outlives_the_longest_proposal() {
+    let f = F::installed();
+    f.c.emergency_stop(&f.account, &RULE_ID, &f.guardian);
+    f.e.as_contract(&f.policy, || {
+        let ttl = f.e.storage().persistent().get_ttl(&storage::VetoWindowStorageKey::Frozen(f.account.clone(), RULE_ID));
+        assert!(ttl >= storage::MAX_DELAY_LEDGERS + storage::MAX_EXPIRY_LEDGERS);
+    });
 }

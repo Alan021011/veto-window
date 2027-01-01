@@ -7,4 +7,5 @@ demo/.state.json
 demo/.partial.json
 demo/last-run.json
 demo/last-attack.json
+demo/last-paid-api.json
 **/test_snapshots/

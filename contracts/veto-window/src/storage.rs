@@ -11,7 +11,10 @@ use soroban_sdk::{
 // ################## CONSTANTS ##################
 
 const DAY_IN_LEDGERS: u32 = 17_280; // ~5 s per ledger
-pub const CONFIG_EXTEND_AMOUNT: u32 = 30 * DAY_IN_LEDGERS;
+/// Config, the open-proposal index and the frozen flag are kept alive at least
+/// as long as the longest possible proposal (max delay + max expiry) plus a
+/// margin, so the index can never lapse before a proposal it points to.
+pub const CONFIG_EXTEND_AMOUNT: u32 = MAX_DELAY_LEDGERS + MAX_EXPIRY_LEDGERS + 2 * DAY_IN_LEDGERS;
 pub const CONFIG_TTL_THRESHOLD: u32 = CONFIG_EXTEND_AMOUNT - DAY_IN_LEDGERS;
 
 /// Shortest allowed wait (~1 minute). Real deployments should use hours.
