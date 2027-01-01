@@ -1,7 +1,7 @@
 // Builds two public pages out of the guardian console (panel.html):
 //   docs/live.html  a read-only live view of the demo account;
 //   docs/try.html   a console for a smart account the visitor creates in their
-//                   own browser (see try-engine.js).
+//                   own browser (see try-engine.js and try-ui.js).
 //
 //   npm run build-live
 //
@@ -115,6 +115,8 @@ const TRY = {
   accountWasm: "8fa54194826359ff5cba9b939ff20ab984cfd6e43b1f6cb0130263bc4b2ab215",
   params: dep.params,
   funding: 400,
+  // The policy version with keyless mode (branch zero-keys), and a smaller account.
+  keyless: { policy: "CBCZJXEOLRJCODELMWLOVNO22WL2TBH5SNVFZS6TYZXT24TZES7LFVKZ", funding: 200, budget: 100 },
 };
 swap("<title>Veto Window · guardian console</title>", "<title>Try it · Veto Window</title>");
 swap("</style>", `  .start, .mine { background: var(--paper); border: 1px solid var(--rule); border-radius: 16px; padding: 26px 28px; margin: 0 0 20px; }
@@ -132,13 +134,21 @@ swap("</style>", `  .start, .mine { background: var(--paper); border: 1px solid 
   .mine b { color: var(--ink); }
   .mine ol { margin: 10px 0 0; padding-left: 20px; }
   .mine .row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-top: 12px; }
-  body:not(.ready) .console, body.ready .start { display: none; }
+  .modes { display: flex; gap: 10px; flex-wrap: wrap; margin: 0 0 8px; }
+  .modes button { font: inherit; font-weight: 600; min-height: 48px; padding: 0 18px; border-radius: 12px; border: 1.5px solid var(--rule); background: var(--paper); color: var(--ink); cursor: pointer; }
+  .modes button[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: #fff; }
+  .modenote { color: var(--ink-2); margin: 0 0 18px; max-width: 46em; }
+  body.keyless .normal-only, body:not(.keyless) .keyless-only { display: none; }
+  .tool h3 { font-size: 17px; margin: 22px 0 4px; }
+  .apilog { background: var(--ink); color: #fff; border-radius: 10px; padding: 12px 14px; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; margin: 12px 0 0; }
+  .stack { display: flex; gap: 8px; flex-wrap: wrap; }
+  body:not(.ready) .console, body.ready #start { display: none; } [hidden] { display: none !important; }
   .build pre { background: var(--ink); color: #fff; border-radius: 12px; padding: 16px; overflow-x: auto; font-size: 13px; }
 </style>`);
 swap('<div class="wrap">', `<div class="wrap">
   <section class="start" id="start">
     <h1>Create a test wallet and try the veto yourself.</h1>
-    <p>This creates your own smart account on Stellar testnet, with an AI agent's key, a guardian and a shop. You play all three: pay as the agent, veto as the guardian, unfreeze as the owner. Every click is a real testnet transaction.</p>
+    <p>This creates your own smart account on Stellar testnet, with an AI agent's key, a guardian and a shop. You play all three: pay as the agent, veto as the guardian, unfreeze as the owner. Accepted actions are real testnet transactions.</p>
     <p>No sign-up, no extension, no real money. The test keys are made in this browser and stay in it. Never send real funds to these addresses.</p>
     <button class="btn go" id="create" type="button">Create my test wallet</button>
     <ol class="steps" id="steps" hidden aria-live="polite">
@@ -151,15 +161,33 @@ swap('<div class="wrap">', `<div class="wrap">
   </section>
   <div class="console">
   <div class="mine">
-    <b>This smart account is yours, on Stellar testnet.</b> Its test keys live only in this browser. Try this first:
+    <b>These smart accounts are yours, on Stellar testnet.</b> Their test keys live only in this browser. Try this first:
     <ol>
       <li>As the <b>Agent</b>, pick “Injected invoice, 90 XLM” and propose it. It goes on hold.</li>
       <li>Switch to <b>Guardian</b>, read the reason, and veto it before the timer ends.</li>
-      <li>Back as the <b>Agent</b>, simulate a leaked key. Then unfreeze it as the <b>Owner</b>.</li>
+      <li>Back as the <b>Agent</b>, simulate a leaked key. Then, as the <b>Owner</b>, replace the key and unfreeze.</li>
+      <li>Open <b>Keyless mode</b> and try to pay with the agent's key.</li>
     </ol>
     <div class="row"><button class="btn quiet" id="restart" type="button">Start over with a new wallet</button> <a href="./">Website</a> <a href="${CONFIG.repo}">Code</a></div>
-  </div>`);
+  </div>
+  <div class="modes" role="group" aria-label="Account">
+    <button type="button" data-mode="normal" aria-pressed="true">Normal mode</button>
+    <button type="button" data-mode="keyless" aria-pressed="false">Keyless mode (experimental)</button>
+  </div>
+  <p class="modenote" id="modenote"></p>
+  <section class="start needkeyless" id="needkeyless" hidden>
+    <p>Keyless mode uses a separate smart account, with only two rules: yours as the owner, and a payment rule with no signers. That way the agent's key has no other rule to pay through.</p>
+    <button class="btn go" id="createkeyless" type="button">Create my keyless account</button>
+    <ol class="steps" id="ksteps" hidden aria-live="polite">
+      <li>Deploying a second smart account</li>
+      <li>Adding a payment rule with no signers</li>
+      <li>Setting its daily budget and its allowlist</li>
+    </ol>
+    <p class="fail" id="kfail" role="alert"></p>
+  </section>
+  <div id="modebody">`);
 swap("</details>\n</div>", `</details>
+  </div>
   <details class="audit build">
     <summary>Add it to your own smart account <span>for builders</span></summary>
     <p>Veto Window is a policy for OpenZeppelin's Stellar smart accounts. Each account's data is kept apart, so on testnet you can use this deployed policy directly: <a href="${CONFIG.explorer}/contract/${dep.contracts.veto_window_policy}">${dep.contracts.veto_window_policy}</a>. Pass it when you add the agent's rule:</p>
@@ -175,14 +203,53 @@ swap("</details>\n</div>", `</details>
   </div>
 </div>`);
 swap(' <a href="/api/history.csv" download="veto-window-history.csv">Download CSV</a>', "");
+swap('<p>Up to <span class="thr"></span> XLM goes out at once. Larger amounts need a proposal with a reason.</p>', `<p class="normal-only">Up to <span class="thr"></span> XLM goes out at once. Larger amounts need a proposal with a reason.</p>
+        <p class="keyless-only">Try to pay without announcing it. Both are refused:</p>
+        <div class="stack keyless-only" style="margin-bottom:18px">
+          <button class="btn" data-try="signed">Sign 5 XLM with the agent's key</button>
+          <button class="btn" data-try="unsigned">Send 5 XLM with no signature</button>
+        </div>
+        <p class="keyless-only">What the agent can do is announce a payment:</p>`);
+swap('<button class="btn" data-act="pay">', '<button class="btn normal-only" data-act="pay">');
+swap('<button class="btn quiet" data-act="pay-stranger">Pay someone new</button>', `<button class="btn quiet normal-only" data-act="pay-stranger">Pay someone new</button>
+          <button class="btn quiet keyless-only" data-try="stranger">Propose to someone new</button>`);
 swap('          <button data-preset="tier">Large transfer, 150 XLM</button>\n        </div>\n', `          <button data-preset="tier">Large transfer, 150 XLM</button>
         </div>
-        <h2 style="margin-top:22px">Leaked key drill</h2>
-        <p>A thief uses the agent's key to send 5 XLM to the shop, three times. The guardian then freezes the agent, and the next payment is refused. Takes about a minute.</p>
-        <button class="btn" data-act="drill">Simulate a leaked key</button>
+        <p class="keyless-only" style="margin-top:14px">When the timer ends, “Send it” is pressed by the shop, which has no key on this account. To see the budget work, let two payments of 90 and 35 XLM through without a veto: the second one is refused.</p>
+        <div class="normal-only">
+          <h3>Pay for an API</h3>
+          <p>The API answers 402 Payment Required and the agent pays from this account, under the same rules. The API is a stand-in inside this page; the payments are real testnet ones.</p>
+          <div class="stack">
+            <button class="btn quiet" data-api="/weather">Weather, 2 XLM</button>
+            <button class="btn quiet" data-api="/report">Report, 25 XLM</button>
+            <button class="btn quiet" data-api="/premium">Overpriced, 80 XLM</button>
+          </div>
+          <pre class="apilog" id="apilog" aria-live="polite" hidden></pre>
+          <h3>Leaked key drill</h3>
+          <p>A thief uses the agent's key to send 5 XLM to the shop, three times. The guardian then freezes the agent, and the next payment is refused.</p>
+          <button class="btn" data-try="drill">Simulate a leaked key</button>
+        </div>
 `);
-swap('  if (b.dataset.act === "unfreeze") act(', `  if (b.dataset.act === "drill") act("/api/drill", {}, b, "15 XLM left before the freeze, then the next payment was refused (#4113). Now unfreeze it as the Owner");
-  if (b.dataset.act === "unfreeze") act(`);
+swap('<ul class="rules" id="rules"></ul>', `<ul class="rules" id="rules"></ul>
+        <div class="normal-only">
+          <h3>Replace the agent's key</h3>
+          <p>Puts a new key on the agent's rule and takes the old one off. Then check that the old key is refused.</p>
+          <div class="stack">
+            <button class="btn" data-try="rotate">Replace the key</button>
+            <button class="btn quiet" data-try="oldkey">Pay with the old key</button>
+          </div>
+        </div>`);
+swap("  renderHistory();\n}\n", "  renderHistory();\n  afterRefresh();\n}\n");
+swap("  $(\"rolenote\").textContent = ROLE_NOTE[r];", "  $(\"rolenote\").textContent = (isKeyless() ? KEYLESS_NOTE : ROLE_NOTE)[r];");
+swap('"Above the limit and no matching payment was released. Propose it first."', '"No matching payment was announced and released, so it cannot go out. Propose it first."');
+swap('  4114: "The reason is too long: 140 characters at most.",\n', `  4114: "The reason is too long: 140 characters at most.",
+  3016: "That key is not on the payment rule, so the smart account refused it.",
+  4116: "That recipient isn't on this rule's own allowlist.",
+  4117: "That would go over this rule's own daily budget.",
+`);
+swap('    case "params_updated":', `    case "limits_set": return ["", "The owner set this rule's daily budget and allowlist."];
+    case "params_updated":`);
+swap('  veto_window_installed: ["", "Installed"],', '  limits_set: ["", "Limits set"], veto_window_installed: ["", "Installed"],');
 swap("XLM paid to the shop so far", "XLM the shop has");
 swap('localStorage.getItem("vw-role") || "guardian"', 'localStorage.getItem("vw-role") || "agent"');
 swap('const TOKEN = "__VW_TOKEN__";\n', "");
@@ -190,43 +257,18 @@ swap('S = await (await fetch("/api/state")).json();', "S = await tryState();");
 swap('await (await fetch(path, { method: "POST", headers: { "content-type": "application/json", "x-vw-token": TOKEN }, body: JSON.stringify(body) })).json()', "await tryCall(path, body)");
 swap("<script>", `<script src="https://cdn.jsdelivr.net/npm/@stellar/stellar-sdk@17.5.0/dist/stellar-sdk.min.js" integrity="sha384-aNdKfB2RHoGc/Ywyjf+Uuen9CehQ/YPSLNiD8kYm1EyaTmGwXOwKeou7PYdo1rqm" crossorigin="anonymous"></script>
 <script>
-const { tryState, tryCall, createWallet, loadWallet, forgetWallet } = (() => {
+const { tryState, tryCall, agentBuys, createWallet, createKeyless, hasKeyless, tryMode, setTryMode, loadWallet, forgetWallet } = (() => {
 const SDK = window.StellarSdk;
 const CFG = ${JSON.stringify(TRY, null, 2)};
 ${read("try-engine.js")}
-return { tryState, tryCall, createWallet, loadWallet, forgetWallet: () => localStorage.removeItem(TRY_STORE) };
+return { tryState, tryCall, agentBuys, createWallet, createKeyless, loadWallet,
+  hasKeyless: () => Boolean(W?.keyless), tryMode: () => mode, setTryMode: (m) => { mode = m; }, forgetWallet: () => localStorage.removeItem(TRY_STORE) };
 })();
 </script>
 <script>`);
+// The console starts from try-ui.js, once the extra controls exist.
+swap("setRole(role);\nrefresh();\nsetInterval(refresh, 4000);\n", "");
 const end = s.lastIndexOf("</script>");
-s = s.slice(0, end) + `
-// ---------- create / start over ----------
-if (loadWallet()) { document.body.classList.add("ready"); refresh(); }
-$("create").addEventListener("click", async () => {
-  const items = [...$("steps").children];
-  $("create").disabled = true;
-  $("createfail").textContent = "";
-  $("steps").hidden = false;
-  const step = (n) => items.forEach((li, i) => (li.className = i < n ? "done" : i === n ? "doing" : ""));
-  try {
-    await createWallet(step);
-    setRole("agent");
-    await refresh();
-    document.body.classList.add("ready");
-    scrollTo(0, 0);
-  } catch (e) {
-    console.error(e);
-    items.forEach((li) => (li.className = ""));
-    $("steps").hidden = true;
-    $("createfail").textContent = "That did not work: " + e.message + ". Testnet may be busy: try again.";
-    $("create").disabled = false;
-  }
-});
-$("restart").addEventListener("click", () => {
-  if (!confirm("Forget this test wallet and create a new one? Its test keys are deleted from this browser.")) return;
-  forgetWallet();
-  location.reload();
-});
-` + s.slice(end);
+s = s.slice(0, end) + "\n" + read("try-ui.js") + s.slice(end);
 writeFileSync(path.join(here, "..", "docs", "try.html"), s);
 console.log("Wrote docs/try.html (the visitor's own test wallet)");

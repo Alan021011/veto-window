@@ -41,6 +41,7 @@
   .btn.ghost:hover { background: #f6f8fb; }
   .btn:active { transform: scale(.97); }
   .btn, .brand { white-space: nowrap; }
+  .btn.light { background: #fff; color: var(--ink); }
   .btn.small { min-height: 44px; padding: 0 14px; font-size: 15px; }
   .under { font-size: 15px; color: var(--ink-2); margin: 14px 0 0; }
   pre { background: var(--ink); color: #fff; border-radius: 14px; padding: 20px; overflow-x: auto; font: 14px/1.6 "IBM Plex Mono", monospace; margin: 0; }
@@ -185,8 +186,10 @@
         <tr><td>50 XLM, proposed, still waiting</td><td><span class="tag hold">on hold</span> until the delay ends</td></tr>
         <tr><td>90 XLM, proposed with an injected reason</td><td><span class="tag veto">vetoed</span> by a guardian, can never run</td></tr>
         <tr><td>the agent key leaks</td><td><span class="tag veto">frozen</span> by any guardian in one call; the owner rotates the key</td></tr>
+        <tr><td>an API asks for 80 XLM (HTTP 402)</td><td><span class="tag hold">on hold</span> with the reason; a guardian can veto it</td></tr>
       </tbody>
     </table>
+    <p style="margin-top:24px"><a class="btn primary" href="try.html">Try every row on testnet</a></p>
   </section>
 
   <section id="keyless">
@@ -196,6 +199,7 @@
         <h2>Keyless mode: no key can move money on that rule.</h2>
         <p>On a rule with no signers at all, nobody's signature can move funds, not the agent's and not anyone's. The smart account authorizes a payment only when its proposal has matured and nobody vetoed it. Once matured, anyone can submit it, because it can only go to the proposed recipient, for the proposed amount, once.</p>
         <p>On testnet: <a href="https://stellar.expert/explorer/testnet/tx/bd4823262e768b76fc2e1d1f5e896664e20bdd7f5f9fb895cc13d4ed7a36d863">20 XLM paid with no signature from the account</a>, <a href="https://stellar.expert/explorer/testnet/tx/e173e4a9ead0362dd574f778a21c56160143760c8f0fccff6f00e349ad35b5cf">an injected 90 XLM vetoed</a>, and an 85 XLM payment nobody vetoed refused by the daily budget. Run it with <code>npm run keyless</code>; see the <a href="https://github.com/Alan021011/veto-window/tree/zero-keys">zero-keys branch</a>.</p>
+        <p><a class="btn light" href="try.html#keyless">Try keyless mode yourself</a></p>
       </div>
       <ul>
         <li>The agent's key can only <b>announce</b> a payment.</li>
@@ -257,9 +261,9 @@
     <h2>One policy on the agent's rule. The rest of your smart account stays as it is.</h2>
     <div class="cols2">
       <div class="prose">
-        <p><b>Try it first.</b> <a href="try.html">Create a test wallet</a> and play the agent, the guardian and the owner. Every click is a real testnet transaction on a smart account that is yours.</p>
+        <p><b>Try it first.</b> <a href="try.html">Create a test wallet</a> and play the agent, the guardian and the owner: pay, propose, veto, simulate a leaked key and replace it, pay for an API, and switch to keyless mode. Accepted actions are real testnet transactions on smart accounts that are yours.</p>
         <p><b>Then add it to your account.</b> Any OpenZeppelin smart account on Stellar can carry Veto Window next to the policies it already has. On testnet you can point at the <a href="https://stellar.expert/explorer/testnet/contract/CD377HVJD5VLTPLZHARX54JTCMO7GO4N5FEUF3DVZA3TUEPW3DL3HWYR">policy we deployed</a>.</p>
-        <p>The <a href="https://github.com/Alan021011/veto-window">repo</a> has the contract, its tests, the threat model, and scripts that deploy everything from scratch.</p>
+        <p>The <a href="https://github.com/Alan021011/veto-window">repo</a> has the contract, its tests, the threat model, and scripts that deploy everything from scratch. The automatic watcher and its phone alerts run from there, on your machine.</p>
       </div>
       <pre>add_context_rule(
   CallContract(token), "agent", None,

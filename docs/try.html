@@ -176,7 +176,15 @@
   .mine b { color: var(--ink); }
   .mine ol { margin: 10px 0 0; padding-left: 20px; }
   .mine .row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-top: 12px; }
-  body:not(.ready) .console, body.ready .start { display: none; }
+  .modes { display: flex; gap: 10px; flex-wrap: wrap; margin: 0 0 8px; }
+  .modes button { font: inherit; font-weight: 600; min-height: 48px; padding: 0 18px; border-radius: 12px; border: 1.5px solid var(--rule); background: var(--paper); color: var(--ink); cursor: pointer; }
+  .modes button[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: #fff; }
+  .modenote { color: var(--ink-2); margin: 0 0 18px; max-width: 46em; }
+  body.keyless .normal-only, body:not(.keyless) .keyless-only { display: none; }
+  .tool h3 { font-size: 17px; margin: 22px 0 4px; }
+  .apilog { background: var(--ink); color: #fff; border-radius: 10px; padding: 12px 14px; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; margin: 12px 0 0; }
+  .stack { display: flex; gap: 8px; flex-wrap: wrap; }
+  body:not(.ready) .console, body.ready #start { display: none; } [hidden] { display: none !important; }
   .build pre { background: var(--ink); color: #fff; border-radius: 12px; padding: 16px; overflow-x: auto; font-size: 13px; }
 </style>
 </head>
@@ -184,7 +192,7 @@
 <div class="wrap">
   <section class="start" id="start">
     <h1>Create a test wallet and try the veto yourself.</h1>
-    <p>This creates your own smart account on Stellar testnet, with an AI agent's key, a guardian and a shop. You play all three: pay as the agent, veto as the guardian, unfreeze as the owner. Every click is a real testnet transaction.</p>
+    <p>This creates your own smart account on Stellar testnet, with an AI agent's key, a guardian and a shop. You play all three: pay as the agent, veto as the guardian, unfreeze as the owner. Accepted actions are real testnet transactions.</p>
     <p>No sign-up, no extension, no real money. The test keys are made in this browser and stay in it. Never send real funds to these addresses.</p>
     <button class="btn go" id="create" type="button">Create my test wallet</button>
     <ol class="steps" id="steps" hidden aria-live="polite">
@@ -197,14 +205,31 @@
   </section>
   <div class="console">
   <div class="mine">
-    <b>This smart account is yours, on Stellar testnet.</b> Its test keys live only in this browser. Try this first:
+    <b>These smart accounts are yours, on Stellar testnet.</b> Their test keys live only in this browser. Try this first:
     <ol>
       <li>As the <b>Agent</b>, pick “Injected invoice, 90 XLM” and propose it. It goes on hold.</li>
       <li>Switch to <b>Guardian</b>, read the reason, and veto it before the timer ends.</li>
-      <li>Back as the <b>Agent</b>, simulate a leaked key. Then unfreeze it as the <b>Owner</b>.</li>
+      <li>Back as the <b>Agent</b>, simulate a leaked key. Then, as the <b>Owner</b>, replace the key and unfreeze.</li>
+      <li>Open <b>Keyless mode</b> and try to pay with the agent's key.</li>
     </ol>
     <div class="row"><button class="btn quiet" id="restart" type="button">Start over with a new wallet</button> <a href="./">Website</a> <a href="https://github.com/Alan021011/veto-window">Code</a></div>
   </div>
+  <div class="modes" role="group" aria-label="Account">
+    <button type="button" data-mode="normal" aria-pressed="true">Normal mode</button>
+    <button type="button" data-mode="keyless" aria-pressed="false">Keyless mode (experimental)</button>
+  </div>
+  <p class="modenote" id="modenote"></p>
+  <section class="start needkeyless" id="needkeyless" hidden>
+    <p>Keyless mode uses a separate smart account, with only two rules: yours as the owner, and a payment rule with no signers. That way the agent's key has no other rule to pay through.</p>
+    <button class="btn go" id="createkeyless" type="button">Create my keyless account</button>
+    <ol class="steps" id="ksteps" hidden aria-live="polite">
+      <li>Deploying a second smart account</li>
+      <li>Adding a payment rule with no signers</li>
+      <li>Setting its daily budget and its allowlist</li>
+    </ol>
+    <p class="fail" id="kfail" role="alert"></p>
+  </section>
+  <div id="modebody">
   <div class="top">
     <div class="brand">
       <svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true"><rect x="2" y="2" width="22" height="22" rx="6" fill="none" stroke="#14213d" stroke-width="2.4"/><path d="M8 13.5l3.2 3.2L18.5 9" fill="none" stroke="#14213d" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -247,15 +272,22 @@
     <div>
       <div class="tool" data-for="agent">
         <h2>Pay as the agent</h2>
-        <p>Up to <span class="thr"></span> XLM goes out at once. Larger amounts need a proposal with a reason.</p>
+        <p class="normal-only">Up to <span class="thr"></span> XLM goes out at once. Larger amounts need a proposal with a reason.</p>
+        <p class="keyless-only">Try to pay without announcing it. Both are refused:</p>
+        <div class="stack keyless-only" style="margin-bottom:18px">
+          <button class="btn" data-try="signed">Sign 5 XLM with the agent's key</button>
+          <button class="btn" data-try="unsigned">Send 5 XLM with no signature</button>
+        </div>
+        <p class="keyless-only">What the agent can do is announce a payment:</p>
         <div class="field">
           <label class="amount">Amount (XLM)<input id="amt" type="number" min="1" value="50"></label>
           <label class="why">Reason the guardian will read<input id="memo" type="text" maxlength="140" value="Invoice 1042, monthly hosting"></label>
         </div>
         <div class="field">
-          <button class="btn" data-act="pay">Pay the shop now</button>
+          <button class="btn normal-only" data-act="pay">Pay the shop now</button>
           <button class="btn" data-act="propose">Propose payment</button>
-          <button class="btn quiet" data-act="pay-stranger">Pay someone new</button>
+          <button class="btn quiet normal-only" data-act="pay-stranger">Pay someone new</button>
+          <button class="btn quiet keyless-only" data-try="stranger">Propose to someone new</button>
         </div>
         <div class="presets" aria-label="Try a scenario">
           <button data-preset="small">Coffee, 4 XLM</button>
@@ -263,9 +295,20 @@
           <button data-preset="inject">Injected invoice, 90 XLM</button>
           <button data-preset="tier">Large transfer, 150 XLM</button>
         </div>
-        <h2 style="margin-top:22px">Leaked key drill</h2>
-        <p>A thief uses the agent's key to send 5 XLM to the shop, three times. The guardian then freezes the agent, and the next payment is refused. Takes about a minute.</p>
-        <button class="btn" data-act="drill">Simulate a leaked key</button>
+        <p class="keyless-only" style="margin-top:14px">When the timer ends, “Send it” is pressed by the shop, which has no key on this account. To see the budget work, let two payments of 90 and 35 XLM through without a veto: the second one is refused.</p>
+        <div class="normal-only">
+          <h3>Pay for an API</h3>
+          <p>The API answers 402 Payment Required and the agent pays from this account, under the same rules. The API is a stand-in inside this page; the payments are real testnet ones.</p>
+          <div class="stack">
+            <button class="btn quiet" data-api="/weather">Weather, 2 XLM</button>
+            <button class="btn quiet" data-api="/report">Report, 25 XLM</button>
+            <button class="btn quiet" data-api="/premium">Overpriced, 80 XLM</button>
+          </div>
+          <pre class="apilog" id="apilog" aria-live="polite" hidden></pre>
+          <h3>Leaked key drill</h3>
+          <p>A thief uses the agent's key to send 5 XLM to the shop, three times. The guardian then freezes the agent, and the next payment is refused.</p>
+          <button class="btn" data-try="drill">Simulate a leaked key</button>
+        </div>
       </div>
 
       <div class="tool" data-for="guardian">
@@ -277,6 +320,14 @@
         <h2>Owner controls</h2>
         <div id="ownerbox"></div>
         <ul class="rules" id="rules"></ul>
+        <div class="normal-only">
+          <h3>Replace the agent's key</h3>
+          <p>Puts a new key on the agent's rule and takes the old one off. Then check that the old key is refused.</p>
+          <div class="stack">
+            <button class="btn" data-try="rotate">Replace the key</button>
+            <button class="btn quiet" data-try="oldkey">Pay with the old key</button>
+          </div>
+        </div>
       </div>
 
       <h2 style="margin-top:22px">What happened</h2>
@@ -288,6 +339,7 @@
     <summary>Audit history <span>every Veto Window event of this account, read back from the chain.</span></summary>
     <div style="overflow-x:auto"><table id="history"><thead><tr><th>Ledger</th><th>Event</th><th>Payment</th><th>Amount</th><th>Reason</th><th>By</th><th>Transaction</th></tr></thead><tbody></tbody></table></div>
   </details>
+  </div>
   <details class="audit build">
     <summary>Add it to your own smart account <span>for builders</span></summary>
     <p>Veto Window is a policy for OpenZeppelin's Stellar smart accounts. Each account's data is kept apart, so on testnet you can use this deployed policy directly: <a href="https://stellar.expert/explorer/testnet/contract/CD377HVJD5VLTPLZHARX54JTCMO7GO4N5FEUF3DVZA3TUEPW3DL3HWYR">CD377HVJD5VLTPLZHARX54JTCMO7GO4N5FEUF3DVZA3TUEPW3DL3HWYR</a>. Pass it when you add the agent's rule:</p>
@@ -305,7 +357,7 @@
 
 <script src="https://cdn.jsdelivr.net/npm/@stellar/stellar-sdk@17.5.0/dist/stellar-sdk.min.js" integrity="sha384-aNdKfB2RHoGc/Ywyjf+Uuen9CehQ/YPSLNiD8kYm1EyaTmGwXOwKeou7PYdo1rqm" crossorigin="anonymous"></script>
 <script>
-const { tryState, tryCall, createWallet, loadWallet, forgetWallet } = (() => {
+const { tryState, tryCall, agentBuys, createWallet, createKeyless, hasKeyless, tryMode, setTryMode, loadWallet, forgetWallet } = (() => {
 const SDK = window.StellarSdk;
 const CFG = {
   "rpc": "https://soroban-testnet.stellar.org",
@@ -329,7 +381,12 @@ const CFG = {
     "periodLedgers": 17280,
     "accountFunding": 400
   },
-  "funding": 400
+  "funding": 400,
+  "keyless": {
+    "policy": "CBCZJXEOLRJCODELMWLOVNO22WL2TBH5SNVFZS6TYZXT24TZES7LFVKZ",
+    "funding": 200,
+    "budget": 100
+  }
 };
 // The engine behind docs/try.html: what panel.mjs does on a local server, done
 // in the visitor's browser, on a smart account of their own.
@@ -340,6 +397,9 @@ const CFG = {
 // policy contracts are the ones already deployed for the demo: they keep each
 // account's data apart, so visitors can share them.
 //
+// Keyless mode adds a second account whose payment rule has no signers, on the
+// keyless version of the policy (branch zero-keys).
+//
 // The keys stay in this browser's localStorage. They are testnet keys with
 // play money; never reuse this pattern for real funds.
 // `CFG` and `SDK` are defined by build-live.mjs just before this file.
@@ -349,8 +409,14 @@ const rpcServer = new SDK.rpc.Server(CFG.rpc);
 const C = CFG.contracts; // shared contracts; the smart account is the visitor's
 const { xdr } = SDK;
 
-let W = null; // { account, rule, since, secrets }
-let K = null; // { owner, agent, guardian, shop } keypairs
+let W = null; // { account, rule, since, secrets, keyless?: { account, rule, since } }
+let K = null; // { owner, agent, guardian, shop, old? } keypairs
+let mode = "normal";
+/** The account on screen: { account, rule, since, policy }. */
+const here = (m = mode) => (m === "keyless"
+  ? { ...W.keyless, policy: CFG.keyless.policy }
+  : { account: W.account, rule: W.rule, since: W.since, policy: C.veto_window_policy });
+const save = () => localStorage.setItem(TRY_STORE, JSON.stringify({ ...W, secrets: Object.fromEntries(Object.entries(K).map(([n, k]) => [n, k.secret()])) }));
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const plain = (v) => JSON.parse(JSON.stringify(v, (_k, x) => (typeof x === "bigint" ? x.toString() : x)));
@@ -388,13 +454,13 @@ function errorCode(err) {
   const e = /"error":\{"contract":(\d+)\}/.exec(events);
   return e ? Number(e[1]) : null;
 }
-async function build(...ops) {
-  const b = new SDK.TransactionBuilder(await rpcServer.getAccount(K.owner.publicKey()), { fee: "10000000", networkPassphrase: PASSPHRASE });
+async function build(source, ...ops) {
+  const b = new SDK.TransactionBuilder(await rpcServer.getAccount(source.publicKey()), { fee: "10000000", networkPassphrase: PASSPHRASE });
   for (const op of ops) b.addOperation(op);
   return b.setTimeout(120).build();
 }
-async function sendAndWait(tx) {
-  tx.sign(K.owner);
+async function sendAndWait(tx, source = K.owner) {
+  tx.sign(source);
   const sent = await rpcServer.sendTransaction(tx);
   if (sent.status === "ERROR" || sent.status === "TRY_AGAIN_LATER") throw new Error(`Stellar did not accept the transaction (${sent.status})`);
   for (let i = 0; i < 60; i++) {
@@ -407,25 +473,26 @@ async function sendAndWait(tx) {
 }
 /** An operation that only needs the owner's (source) signature. */
 async function ownerOp(op) {
-  return sendAndWait(await rpcServer.prepareTransaction(await build(op)));
+  return sendAndWait(await rpcServer.prepareTransaction(await build(K.owner, op)));
 }
 // The OpenZeppelin way: the signer signs sha256(AuthDigestPreimage{...}).
-function signSmartAccount(entry, signer, ruleId, validUntil) {
+// No signer (keyless): an empty signer map, and the policies alone decide.
+function signSmartAccount(entry, { account, signer, rule: ruleId }, validUntil) {
   const ids = vec([u32(ruleId)]);
   return SDK.authorizeEntry(entry, async (_preimage, payload) => {
-    const digest = SDK.hash(struct({ account: addr(W.account), context_rule_ids: ids, signature_payload: bytes(payload) }).toXDR());
-    const signers = xdr.ScVal.scvMap([new xdr.ScMapEntry({ key: externalSigner(signer), val: bytes(signer.sign(digest)) })]);
-    return { signatureScVal: struct({ context_rule_ids: ids, signers }), address: W.account };
-  }, validUntil, PASSPHRASE, W.account);
+    const digest = SDK.hash(struct({ account: addr(account), context_rule_ids: ids, signature_payload: bytes(payload) }).toXDR());
+    const signers = xdr.ScVal.scvMap(signer ? [new xdr.ScMapEntry({ key: externalSigner(signer), val: bytes(signer.sign(digest)) })] : []);
+    return { signatureScVal: struct({ context_rule_ids: ids, signers }), address: account };
+  }, validUntil, PASSPHRASE, account);
 }
 function credentialAddress(entry) {
   const c = entry.credentials;
   const inner = c.address ?? c.addressV2 ?? c.addressWithDelegates?.addressCredentials;
   return SDK.Address.fromScAddress(inner.address).toString();
 }
-/** `as`: { signer, rule } signs for the smart account; `signers` sign for themselves. */
-async function invoke(contract, method, args, { as, signers = [] } = {}) {
-  const draft = await build(new SDK.Contract(contract).call(method, ...args));
+/** `as`: { account, signer, rule } authorizes for a smart account; `signers` sign for themselves. */
+async function invoke(contract, method, args, { as, signers = [], source = K.owner } = {}) {
+  const draft = await build(source, new SDK.Contract(contract).call(method, ...args));
   const sim1 = await rpcServer.simulateTransaction(draft);
   if (SDK.rpc.Api.isSimulationError(sim1)) throw new Refused(sim1.error, sim1);
   const validUntil = (await rpcServer.getLatestLedger()).sequence + 100;
@@ -433,16 +500,16 @@ async function invoke(contract, method, args, { as, signers = [] } = {}) {
   for (const entry of sim1.result?.auth ?? []) {
     if (entry.credentials.type === "sorobanCredentialsSourceAccount") { auth.push(entry); continue; }
     const who = credentialAddress(entry);
-    if (as && who === W.account) { auth.push(await signSmartAccount(entry, as.signer, as.rule, validUntil)); continue; }
+    if (as && who === as.account) { auth.push(await signSmartAccount(entry, as, validUntil)); continue; }
     const kp = signers.find((k) => k.publicKey() === who);
     if (!kp) throw new Error(`no signer for ${who}`);
     auth.push(await SDK.authorizeEntry(entry, kp, validUntil, PASSPHRASE));
   }
-  const signed = await build(SDK.Operation.invokeHostFunction({ func: draft.operations[0].func, auth }));
+  const signed = await build(source, SDK.Operation.invokeHostFunction({ func: draft.operations[0].func, auth }));
   // The enforcing simulation runs every policy: a refusal shows up here.
   const sim2 = await rpcServer.simulateTransaction(signed);
   if (SDK.rpc.Api.isSimulationError(sim2)) throw new Refused(sim2.error, sim2);
-  return sendAndWait(SDK.rpc.assembleTransaction(signed, sim2).build());
+  return sendAndWait(SDK.rpc.assembleTransaction(signed, sim2).build(), source);
 }
 async function readView(contract, method, args) {
   const tx = new SDK.TransactionBuilder(new SDK.Account(K.owner.publicKey(), "0"), { fee: "100", networkPassphrase: PASSPHRASE })
@@ -464,10 +531,30 @@ async function createWallet(onStep) {
   for (let i = 0; ; i++) {
     try { await rpcServer.getAccount(K.owner.publicKey()); break; } catch (e) { if (i > 15) throw e; await wait(1000); }
   }
-  await sendAndWait(await build(...["agent", "guardian", "shop"].map((n) =>
-    SDK.Operation.createAccount({ destination: K[n].publicKey(), startingBalance: "5" }))));
+  await sendAndWait(await build(K.owner, ...["agent", "guardian", "shop"].map((n) =>
+    SDK.Operation.createAccount({ destination: K[n].publicKey(), startingBalance: "20" }))));
 
   onStep(1);
+  const { account, since } = await deployAccount(CFG.funding);
+
+  onStep(2);
+  const added = await addAgentRule(account, [externalSigner(K.agent)], [
+    [C.spending_limit_policy, struct({ period_ledgers: u32(P.periodLedgers), spending_limit: i128(stroops(P.spendingLimit)) })],
+    [C.recipient_guard_policy, struct({ recipients: vec([addr(K.shop.publicKey())]) })],
+    [C.veto_window_policy, vetoParams({
+      agent: K.agent.publicKey(),
+      guardians: [K.guardian.publicKey()],
+      threshold: stroops(P.threshold),
+      delay_ledgers: P.delayLedgers,
+      expiry_ledgers: P.expiryLedgers,
+      tiers: [{ above: stroops(P.tierAbove), delay_ledgers: P.tierDelayLedgers }],
+    })],
+  ]);
+  W = { account, rule: added.result.id, since };
+  save();
+}
+/** A new OpenZeppelin smart account, owned by the visitor's owner key. */
+async function deployAccount(funding) {
   const deployed = await ownerOp(SDK.Operation.createCustomContract({
     address: new SDK.Address(K.owner.publicKey()),
     wasmHash: Uint8Array.from(CFG.accountWasm.match(/../g), (h) => parseInt(h, 16)),
@@ -475,32 +562,38 @@ async function createWallet(onStep) {
   }));
   const account = String(deployed.result);
   await ownerOp(new SDK.Contract(C.token_native_xlm_sac).call("transfer",
-    addr(K.owner.publicKey()), addr(account), i128(stroops(CFG.funding))));
+    addr(K.owner.publicKey()), addr(account), i128(stroops(funding))));
+  return { account, since: deployed.ledger };
+}
+const vetoParams = (p) => struct({
+  agent: addr(p.agent),
+  delay_ledgers: u32(p.delay_ledgers),
+  expiry_ledgers: u32(p.expiry_ledgers),
+  guardians: vec(p.guardians.map(addr)),
+  threshold: i128(p.threshold),
+  tiers: vec(p.tiers.map((t) => struct({ above: i128(t.above), delay_ledgers: u32(t.delay_ledgers) }))),
+});
+const addAgentRule = (account, signers, policies) => invoke(account, "add_context_rule", [
+  enumVal("CallContract", addr(C.token_native_xlm_sac)), str("agent"), xdr.ScVal.scvVoid(), vec(signers), contractMap(policies),
+], { as: { account, signer: K.owner, rule: 0 } });
 
+/** The second account: an admin rule and a payment rule with no signers, nothing else. */
+async function createKeyless(onStep) {
+  const P = CFG.params;
+  onStep(0);
+  const { account, since } = await deployAccount(CFG.keyless.funding);
+  onStep(1);
+  const added = await addAgentRule(account, [], [[CFG.keyless.policy, vetoParams({
+    agent: K.agent.publicKey(), guardians: [K.guardian.publicKey()], threshold: 0n,
+    delay_ledgers: P.delayLedgers, expiry_ledgers: P.expiryLedgers, tiers: [],
+  })]]);
+  const rule = added.result.id;
   onStep(2);
-  W = { account };
-  const added = await invoke(account, "add_context_rule", [
-    enumVal("CallContract", addr(C.token_native_xlm_sac)),
-    str("agent"),
-    xdr.ScVal.scvVoid(),
-    vec([externalSigner(K.agent)]),
-    contractMap([
-      [C.spending_limit_policy, struct({ period_ledgers: u32(P.periodLedgers), spending_limit: i128(stroops(P.spendingLimit)) })],
-      [C.recipient_guard_policy, struct({ recipients: vec([addr(K.shop.publicKey())]) })],
-      [C.veto_window_policy, struct({
-        agent: addr(K.agent.publicKey()),
-        delay_ledgers: u32(P.delayLedgers),
-        expiry_ledgers: u32(P.expiryLedgers),
-        guardians: vec([addr(K.guardian.publicKey())]),
-        threshold: i128(stroops(P.threshold)),
-        tiers: vec([struct({ above: i128(stroops(P.tierAbove)), delay_ledgers: u32(P.tierDelayLedgers) })]),
-      })],
-    ]),
-  ], { as: { signer: K.owner, rule: 0 } });
-
-  W = { account, rule: added.result.id, since: deployed.ledger, secrets: Object.fromEntries(Object.entries(K).map(([n, k]) => [n, k.secret()])) };
-  localStorage.setItem(TRY_STORE, JSON.stringify(W));
-  onStep(3);
+  await invoke(CFG.keyless.policy, "set_limits", [addr(account), u32(rule), struct({
+    max_per_window: i128(stroops(CFG.keyless.budget)), recipients: vec([addr(K.shop.publicKey())]), window_ledgers: u32(P.periodLedgers),
+  })], { as: { account, signer: K.owner, rule: 0 } });
+  W.keyless = { account, rule, since };
+  save();
 }
 function loadWallet() {
   try {
@@ -513,87 +606,178 @@ function loadWallet() {
 }
 
 // ---------- the panel's API, answered locally ----------
-const tryFeed = [], trySeen = new Set();
-let tryCursor = null;
-async function pollEvents(latest) {
-  const filters = [{ type: "contract", contractIds: [C.veto_window_policy] }];
-  if (tryCursor === null) tryCursor = Math.max(W.since, latest - 17280);
-  let page = await rpcServer.getEvents({ startLedger: Math.min(tryCursor, latest), filters, limit: 200 });
+const feeds = { normal: { items: [], seen: new Set(), cursor: null }, keyless: { items: [], seen: new Set(), cursor: null } };
+async function pollEvents(at, feed, latest) {
+  const filters = [{ type: "contract", contractIds: [at.policy] }];
+  if (feed.cursor === null) feed.cursor = Math.max(at.since, latest - 17280);
+  let page = await rpcServer.getEvents({ startLedger: Math.min(feed.cursor, latest), filters, limit: 200 });
   for (let guard = 0; guard < 50; guard++) {
     for (const ev of page.events) {
-      if (trySeen.has(ev.id)) continue;
-      trySeen.add(ev.id);
-      if (!ev.topic[1] || SDK.scValToNative(ev.topic[1]) !== W.account) continue;
-      tryFeed.push({ id: ev.id, ledger: ev.ledger, at: ev.ledgerClosedAt, name: SDK.scValToNative(ev.topic[0]), data: plain(SDK.scValToNative(ev.value)), tx: ev.txHash });
+      if (feed.seen.has(ev.id)) continue;
+      feed.seen.add(ev.id);
+      if (!ev.topic[1] || SDK.scValToNative(ev.topic[1]) !== at.account) continue;
+      feed.items.push({ id: ev.id, ledger: ev.ledger, at: ev.ledgerClosedAt, name: SDK.scValToNative(ev.topic[0]), data: plain(SDK.scValToNative(ev.value)), tx: ev.txHash });
     }
     const reached = Number(BigInt(String(page.cursor).split("-")[0]) >> 32n);
     if (page.events.length < 200 && reached >= latest - 1) break;
     page = await rpcServer.getEvents({ cursor: page.cursor, filters, limit: 200 });
   }
-  tryFeed.sort((x, y) => y.ledger - x.ledger || (y.id > x.id ? 1 : -1));
-  tryCursor = Math.max(tryCursor, latest - 1);
+  feed.items.sort((x, y) => y.ledger - x.ledger || (y.id > x.id ? 1 : -1));
+  feed.cursor = Math.max(feed.cursor, latest - 1);
 }
 async function tryState() {
-  if (!W?.rule) throw new Error("no wallet yet");
-  const on = [addr(W.account), u32(W.rule)];
+  const m = mode;
+  if (!W?.rule || (m === "keyless" && !W.keyless)) throw new Error("no wallet yet");
+  const at = here(m), feed = feeds[m];
+  const on = [addr(at.account), u32(at.rule)];
   const latest = (await rpcServer.getLatestLedger()).sequence;
-  const [pending, config, balance, shopBalance, frozen] = await Promise.all([
-    readView(C.veto_window_policy, "get_pending", on),
-    readView(C.veto_window_policy, "get_config", on),
-    readView(C.token_native_xlm_sac, "balance", [addr(W.account)]),
+  const [pending, config, balance, shopBalance, frozen, rule, limits] = await Promise.all([
+    readView(at.policy, "get_pending", on),
+    readView(at.policy, "get_config", on),
+    readView(C.token_native_xlm_sac, "balance", [addr(at.account)]),
     readView(C.token_native_xlm_sac, "balance", [addr(K.shop.publicKey())]),
-    readView(C.veto_window_policy, "is_frozen", on),
-    pollEvents(latest),
+    readView(at.policy, "is_frozen", on),
+    readView(at.account, "get_context_rule", [u32(at.rule)]),
+    m === "keyless" ? readView(at.policy, "get_limits", on) : null,
+    pollEvents(at, feed, latest),
   ]);
-  return plain({ ledger: latest, pending, config, balance, shopBalance, frozen, feed: tryFeed.slice(0, 200),
-    contracts: { ...C, smart_account: W.account }, explorer: CFG.explorer, shop: K.shop.publicKey(), rule: W.rule });
+  if (m !== mode) throw new Error("the other account is on screen now");
+  return plain({ mode: m, ledger: latest, pending, config, balance, shopBalance, frozen, limits, signers: rule.signers.length,
+    feed: feed.items.slice(0, 200), contracts: { ...C, smart_account: at.account }, explorer: CFG.explorer, shop: K.shop.publicKey(), rule: at.rule });
 }
 
 async function run(label, fn) {
   try {
     const r = await fn();
-    return { ok: true, label, tx: r.hash, link: `${CFG.explorer}/tx/${r.hash}` };
+    return { ok: true, label, tx: r.hash, ledger: r.ledger, result: r.result, link: `${CFG.explorer}/tx/${r.hash}` };
   } catch (e) {
     if (!(e instanceof Refused)) return { ok: false, label, error: e.message };
     return { ok: false, label, refused: true, code: errorCode(e), error: "Refused by the smart account's policies" };
   }
 }
-const ruleArgs = () => [addr(W.account), u32(W.rule)];
-const asOwner = () => ({ as: { signer: K.owner, rule: 0 } });
+const ruleArgs = (at) => [addr(at.account), u32(at.rule)];
+const asOwner = (at) => ({ as: { account: at.account, signer: K.owner, rule: 0 } });
+const transfer = (at, to, amount, opts) => invoke(C.token_native_xlm_sac, "transfer",
+  [addr(at.account), addr(to.publicKey()), i128(stroops(amount))], opts);
+const signedBy = (at, signer) => ({ as: { account: at.account, signer, rule: at.rule } });
+// Keyless: sent by the shop, which holds no key on the account, with no signature for it.
+const unsigned = (at) => ({ as: { account: at.account, signer: null, rule: at.rule }, source: K.shop });
+const propose = (at, to, amount, memo) => invoke(at.policy, "propose",
+  [...ruleArgs(at), addr(to.publicKey()), i128(stroops(amount)), str(String(memo ?? "").slice(0, 140))], { signers: [K.agent] });
+
 const tryActions = {
-  pay: ({ amount, to }) => run(`Agent pays ${amount} XLM`, () => invoke(C.token_native_xlm_sac, "transfer",
-    [addr(W.account), addr((to === "stranger" ? K.guardian : K.shop).publicKey()), i128(stroops(amount))],
-    { as: { signer: K.agent, rule: W.rule } })),
-  propose: ({ amount, memo }) => run(`Agent proposes ${amount} XLM`, () => invoke(C.veto_window_policy, "propose",
-    [...ruleArgs(), addr(K.shop.publicKey()), i128(stroops(amount)), str(String(memo ?? "").slice(0, 140))], { signers: [K.agent] })),
-  cancel: ({ id }) => run(`Guardian vetoes #${id}`, () => invoke(C.veto_window_policy, "cancel",
-    [...ruleArgs(), addr(K.guardian.publicKey()), u64(id)], { signers: [K.guardian] })),
-  stop: () => run("Guardian emergency stop", () => invoke(C.veto_window_policy, "emergency_stop",
-    [...ruleArgs(), addr(K.guardian.publicKey())], { signers: [K.guardian] })),
-  unfreeze: () => run("Owner unfreezes", () => invoke(C.veto_window_policy, "unfreeze", ruleArgs(), asOwner())),
-  approve: ({ id }) => run(`Owner fast-tracks #${id}`, () => invoke(C.veto_window_policy, "approve", [...ruleArgs(), u64(id)], asOwner())),
+  pay: (at, { amount, to }) => run(`Payment of ${amount} XLM`, () => transfer(at, to === "stranger" ? K.guardian : K.shop, amount,
+    at.policy === CFG.keyless.policy ? unsigned(at) : signedBy(at, K.agent))),
+  propose: (at, { amount, memo }) => run(`Agent proposes ${amount} XLM`, () => propose(at, K.shop, amount, memo)),
+  proposeStranger: (at, { amount, memo }) => run(`Agent proposes ${amount} XLM to someone new`, () => propose(at, K.guardian, amount, memo)),
+  cancel: (at, { id }) => run(`Guardian vetoes #${id}`, () => invoke(at.policy, "cancel",
+    [...ruleArgs(at), addr(K.guardian.publicKey()), u64(id)], { signers: [K.guardian] })),
+  stop: (at) => run("Guardian emergency stop", () => invoke(at.policy, "emergency_stop",
+    [...ruleArgs(at), addr(K.guardian.publicKey())], { signers: [K.guardian] })),
+  unfreeze: (at) => run("Owner unfreezes", () => invoke(at.policy, "unfreeze", ruleArgs(at), asOwner(at))),
+  approve: (at, { id }) => run(`Owner fast-tracks #${id}`, () => invoke(at.policy, "approve", [...ruleArgs(at), u64(id)], asOwner(at))),
+  signed: (at) => run("Payment signed with the agent's key", () => transfer(at, K.shop, 5, signedBy(at, K.agent))),
+  unsigned: (at) => run("Payment with no signature", () => transfer(at, K.shop, 5, unsigned(at))),
   // A thief drains the allowed shop with the agent's key; the guardian freezes.
-  drill: async () => {
+  drill: async (at) => {
     for (let i = 1; i <= 3; i++) {
-      const paid = await tryActions.pay({ amount: 5 });
+      const paid = await tryActions.pay(at, { amount: 5 });
       if (!paid.ok) return { ...paid, label: `Drill, small payment ${i}` };
     }
-    const stopped = await tryActions.stop();
+    const stopped = await tryActions.stop(at);
     if (!stopped.ok) return stopped;
-    const after = await tryActions.pay({ amount: 5 });
+    const after = await tryActions.pay(at, { amount: 5 });
     if (after.code !== 4113) return { ok: false, label: "Drill", error: "expected the payment after the freeze to be refused with #4113" };
     return { ...stopped, label: "Leaked-key drill" };
   },
+  // The owner puts a new agent key on the rule, takes the old one off, and
+  // points Veto Window at the new one.
+  rotate: (at) => run("Replacing the agent's key", async () => {
+    const fresh = SDK.Keypair.random();
+    await sendAndWait(await build(K.owner, SDK.Operation.createAccount({ destination: fresh.publicKey(), startingBalance: "20" })));
+    await invoke(at.account, "add_signer", [u32(at.rule), externalSigner(fresh)], asOwner(at));
+    const rule = await readView(at.account, "get_context_rule", [u32(at.rule)]);
+    const i = rule.signers.findIndex((sg) => sg[0] === "External" && compareBytes(sg[2], K.agent.rawPublicKey()) === 0);
+    if (i < 0) throw new Error("the old key is not on the rule");
+    await invoke(at.account, "remove_signer", [u32(at.rule), u32(rule.signer_ids[i])], asOwner(at));
+    const c = await readView(at.policy, "get_config", ruleArgs(at));
+    const last = await invoke(at.policy, "set_params", [...ruleArgs(at), vetoParams({ ...c, agent: fresh.publicKey() })], asOwner(at));
+    // The keyless account, if there is one, follows the new agent too.
+    if (W.keyless) {
+      const k = here("keyless");
+      const kc = await readView(k.policy, "get_config", ruleArgs(k));
+      await invoke(k.policy, "set_params", [...ruleArgs(k), vetoParams({ ...kc, agent: fresh.publicKey() })], asOwner(k));
+    }
+    K.old = K.agent;
+    K.agent = fresh;
+    save();
+    return last;
+  }),
+  oldkey: (at) => (K.old
+    ? run("Payment with the old key", () => transfer(at, K.shop, 5, signedBy(at, K.old)))
+    : { ok: false, label: "Old key", error: "Replace the agent's key first" }),
 };
-// One action at a time: they all use the owner's sequence number for fees.
+// One action at a time: they share the owner's sequence number for fees.
 let tryQueue = Promise.resolve();
 function tryCall(path, body) {
-  const next = tryQueue.then(() => tryActions[path.replace("/api/", "")](body));
+  const at = here();
+  const next = tryQueue.then(() => tryActions[path.replace("/api/", "")](at, body));
   tryQueue = next.catch(() => {});
   return next;
 }
 
-return { tryState, tryCall, createWallet, loadWallet, forgetWallet: () => localStorage.removeItem(TRY_STORE) };
+// ---------- an API that charges per call ----------
+// The API is a stand-in that runs in this page; the payments are real. Like
+// demo/paid-api.mjs: modelled on x402 (HTTP 402), not the official protocol.
+const API = {
+  "/weather": { price: 2, what: "weather API, one call", data: { city: "La Paz", temp_c: 11, sky: "clear" } },
+  "/report": { price: 25, what: "market report API, one call", data: { report: "sample data", pages: 12 } },
+  "/premium": { price: 80, what: "premium data API, one call (overpriced)", data: { secret: "sample data" } },
+};
+const apiUsed = new Set();
+/** The API's side: is this a real, unused payment of the price to the shop? */
+async function apiAccepts(path, paid) {
+  if (apiUsed.has(paid.tx)) return false;
+  for (let i = 0; i < 8; i++) {
+    const { events } = await rpcServer.getEvents({ startLedger: paid.ledger, filters: [{ type: "contract", contractIds: [C.token_native_xlm_sac], topics: [["*", "*", addr(K.shop.publicKey()).toXDR("base64"), "*"]] }], limit: 50 });
+    const ev = events.find((x) => x.txHash === paid.tx);
+    if (ev) {
+      const v = SDK.scValToNative(ev.value);
+      if (SDK.scValToNative(ev.topic[0]) !== "transfer" || BigInt(v?.amount ?? v) !== stroops(API[path].price)) return false;
+      apiUsed.add(paid.tx);
+      return true;
+    }
+    await wait(1500);
+  }
+  return false;
+}
+async function agentBuys(path, line, changed) {
+  const at = here("normal"), { price, what, data } = API[path];
+  const call = (name, body) => { const next = tryQueue.then(() => tryActions[name](at, body)); tryQueue = next.catch(() => {}); return next; };
+  line(`GET ${path}  ->  402 Payment Required, ${price} XLM`);
+  let paid = await call("pay", { amount: price });
+  if (paid.code === 4106) {
+    line("above the limit: the agent proposes it with a reason");
+    const p = await call("propose", { amount: price, memo: what });
+    if (!p.ok) return line(`refused${p.code ? " #" + p.code : ""}: ${p.error}`);
+    line(`on hold as payment ${p.result}. Veto it as the Guardian, or let the timer run`);
+    changed();
+    for (;;) {
+      await wait(3000);
+      const open = (await readView(at.policy, "get_pending", ruleArgs(at))).find((x) => x.id === p.result);
+      if (!open) return line("vetoed: the agent gives up, nothing was paid");
+      if ((await rpcServer.getLatestLedger()).sequence >= open.unlock_ledger) break;
+    }
+    paid = await call("pay", { amount: price });
+  }
+  if (!paid.ok) return line(`payment refused${paid.code ? " #" + paid.code : ""}: nothing was paid`);
+  line(`paid ${price} XLM, transaction ${paid.tx.slice(0, 10)}...`);
+  changed();
+  line((await apiAccepts(path, paid)) ? `GET ${path}  ->  200 OK  ${JSON.stringify(data)}` : `GET ${path}  ->  402, payment not recognised`);
+}
+
+return { tryState, tryCall, agentBuys, createWallet, createKeyless, loadWallet,
+  hasKeyless: () => Boolean(W?.keyless), tryMode: () => mode, setTryMode: (m) => { mode = m; }, forgetWallet: () => localStorage.removeItem(TRY_STORE) };
 })();
 </script>
 <script>
@@ -640,7 +824,7 @@ function setRole(r) {
   localStorage.setItem("vw-role", r);
   document.querySelectorAll(".roles button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.role === r)));
   document.querySelectorAll(".tool").forEach((t) => t.classList.toggle("hidden", t.dataset.for !== r));
-  $("rolenote").textContent = ROLE_NOTE[r];
+  $("rolenote").textContent = (isKeyless() ? KEYLESS_NOTE : ROLE_NOTE)[r];
   pendingKey = "";
   if (S) renderPending();
 }
@@ -714,6 +898,7 @@ async function refresh() {
   renderPending();
   renderStory();
   renderHistory();
+  afterRefresh();
 }
 
 // Held payments. Rebuilt only when the set changes, so buttons stay put;
@@ -794,6 +979,7 @@ function sentence(ev) {
     case "emergency_stop": return ["veto", `Guardian ${short(d.guardian)} <b>froze the agent</b> and deleted ${d.cancelled} payment${d.cancelled === 1 ? "" : "s"} on hold.`];
     case "unfrozen": return ["go", `The owner unfroze the agent.`];
     case "veto_window_installed": return ["", `Veto Window was switched on for this account.`];
+    case "limits_set": return ["", "The owner set this rule's daily budget and allowlist."];
     case "params_updated": return ["", `The owner changed the rules.`];
     default: return ["", ev.name];
   }
@@ -817,7 +1003,7 @@ const EVENT_LABEL = {
   proposed: ["t-hold", "Proposed"], cancelled: ["t-veto", "Vetoed"], executed: ["t-go", "Paid after wait"],
   small_payment_allowed: ["t-go", "Small payment"], approved_early: ["t-go", "Released early"],
   emergency_stop: ["t-veto", "Emergency stop"], unfrozen: ["t-go", "Unfrozen"],
-  veto_window_installed: ["", "Installed"], params_updated: ["", "Rules changed"], veto_window_uninstalled: ["", "Uninstalled"],
+  limits_set: ["", "Limits set"], veto_window_installed: ["", "Installed"], params_updated: ["", "Rules changed"], veto_window_uninstalled: ["", "Uninstalled"],
 };
 let historyKey = "";
 function renderHistory() {
@@ -836,13 +1022,16 @@ function renderHistory() {
 const REFUSAL = {
   3245: "That recipient isn't on the allowlist, so OpenZeppelin's recipient guard refused it.",
   3221: "That would go over the daily spending limit.",
-  4106: "Above the limit and no matching payment was released. Propose it first.",
+  4106: "No matching payment was announced and released, so it cannot go out. Propose it first.",
   4107: "Still on hold. Wait for the timer, or ask the owner to release it.",
   4108: "That proposal expired. Propose it again.",
   4109: "Too many payments on hold. Wait or veto some first.",
   4111: "That amount is under the limit: just pay it.",
   4113: "The agent is frozen. The owner has to unfreeze it first.",
   4114: "The reason is too long: 140 characters at most.",
+  3016: "That key is not on the payment rule, so the smart account refused it.",
+  4116: "That recipient isn't on this rule's own allowlist.",
+  4117: "That would go over this rule's own daily budget.",
 };
 async function act(path, body, btn, done) {
   btn.disabled = true;
@@ -879,7 +1068,6 @@ document.addEventListener("click", async (e) => {
   if (b.dataset.act === "pay-stranger") act("/api/pay", { amount, to: "stranger" }, b, `Paid ${amount} XLM to someone new`);
   if (b.dataset.act === "propose") act("/api/propose", { amount, memo: $("memo").value }, b, `Proposed ${amount} XLM. It is on hold now`);
   if (b.dataset.act === "stop" && confirm("Freeze the agent? Every payment on hold is deleted and the agent can't pay until the owner unfreezes it.")) act("/api/stop", {}, b, "Agent frozen");
-  if (b.dataset.act === "drill") act("/api/drill", {}, b, "15 XLM left before the freeze, then the next payment was refused (#4113). Now unfreeze it as the Owner");
   if (b.dataset.act === "unfreeze") act("/api/unfreeze", {}, b, "Agent unfrozen");
   if (b.dataset.approve) act("/api/approve", { id: b.dataset.approve }, b, `Payment ${b.dataset.approve} released`);
   if (b.dataset.exec) act("/api/pay", { amount: Number(BigInt(b.dataset.exec)) / 1e7 }, b, "Payment sent");
@@ -890,37 +1078,131 @@ document.addEventListener("click", async (e) => {
   }
 });
 
-setRole(role);
-refresh();
-setInterval(refresh, 4000);
 
-// ---------- create / start over ----------
-if (loadWallet()) { document.body.classList.add("ready"); refresh(); }
-$("create").addEventListener("click", async () => {
-  const items = [...$("steps").children];
-  $("create").disabled = true;
-  $("createfail").textContent = "";
-  $("steps").hidden = false;
+// Extra controls of docs/try.html on top of the guardian console: creating the
+// wallet, keyless mode, replacing a leaked key, and paying for an API. Inlined
+// by build-live.mjs at the end of the console's own script.
+
+// ---------- normal / keyless ----------
+const MODE_TEXT = {
+  normal: "The agent's key can pay small amounts by itself. Larger payments wait for a veto.",
+  keyless: "A second account of yours. Its payment rule has no signers, so the agent's key cannot pay: it can only announce payments. Your owner key still controls the account, so keep that one offline in real use.",
+};
+const KEYLESS_NOTE = {
+  guardian: "You are a guardian. Veto an announced payment, or freeze the rule. You can never make one.",
+  agent: "You are the AI agent. Your key can announce payments and nothing else. Try to pay with it.",
+  owner: "You own the account. Yours is the only key with power over it, and it is not part of paying.",
+};
+const isKeyless = () => tryMode() === "keyless";
+
+/** Runs at the end of every refresh(): what reads differently in keyless mode. */
+function afterRefresh() {
+  if (!S || S.mode !== "keyless") return;
+  const budget = xlm(S.limits.max_per_window);
+  $("how1").parentElement.innerHTML = `<b>The agent announces every payment</b> <span id="how1">with a reason. Its key cannot pay.</span>`;
+  $("how2").parentElement.innerHTML = `<b>Every payment waits in public,</b> small ones too, <span id="how2"></span>`;
+  $("how2").textContent = `for about ${S.config.delay_ledgers * SEC_PER_LEDGER} seconds.`;
+  if (!S.frozen && !S.pending.some((p) => S.ledger <= p.expiry_ledger)) {
+    $("headline").textContent = "The agent's key can't pay from here.";
+    $("subline").textContent = "Only a payment that was announced, waited in public and was not vetoed can go out.";
+  }
+  setHtml("rules", `
+    <li><b>${S.signers} signers</b> on the payment rule, read from the chain just now.</li>
+    <li>Every payment waits ${S.config.delay_ledgers} ledgers (about ${S.config.delay_ledgers * SEC_PER_LEDGER} s), small ones too.</li>
+    <li>At most ${budget} XLM a day can leave, even if nobody is watching.</li>
+    <li>Only ${S.limits.recipients.map(who).join(", ")} can be paid.</li>
+    <li>These limits live in the Veto Window contract. Only you, the owner, can change them.</li>`);
+}
+const normalHow = ["how1", "how2"].map((id) => $(id).parentElement.innerHTML);
+function showMode(m) {
+  setTryMode(m);
+  document.body.classList.toggle("keyless", m === "keyless");
+  document.querySelectorAll("[data-mode]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.mode === m)));
+  $("modenote").textContent = MODE_TEXT[m];
+  $("needkeyless").hidden = m !== "keyless" || hasKeyless();
+  $("modebody").hidden = m === "keyless" && !hasKeyless();
+  // Forget what the other account had on screen.
+  S = null; pendingKey = ""; storyKey = ""; historyKey = ""; lastMood = "";
+  vetoedNow.clear(); shownCards.clear(); storySeen.clear();
+  ["how1", "how2"].forEach((id, i) => ($(id).parentElement.innerHTML = normalHow[i]));
+  $("toast").classList.remove("show");
+  $("headline").textContent = "Checking the account…";
+  $("subline").textContent = "Reading the policy from the chain.";
+  $("pending").innerHTML = `<div class="empty">Loading…</div>`;
+  $("story").innerHTML = "";
+  setRole(role);
+  return refresh();
+}
+
+// ---------- long jobs with visible steps ----------
+async function withSteps(btn, listId, failId, job) {
+  const items = [...$(listId).children];
+  btn.disabled = true;
+  $(failId).textContent = "";
+  $(listId).hidden = false;
   const step = (n) => items.forEach((li, i) => (li.className = i < n ? "done" : i === n ? "doing" : ""));
   try {
-    await createWallet(step);
-    setRole("agent");
-    await refresh();
-    document.body.classList.add("ready");
-    scrollTo(0, 0);
+    await job(step);
+    return true;
   } catch (e) {
     console.error(e);
-    items.forEach((li) => (li.className = ""));
-    $("steps").hidden = true;
-    $("createfail").textContent = "That did not work: " + e.message + ". Testnet may be busy: try again.";
-    $("create").disabled = false;
+    $(failId).textContent = `That did not work: ${e.message}. Testnet may be busy: try again.`;
+    return false;
+  } finally {
+    btn.disabled = false;
+    $(listId).hidden = true;
+    step(-1);
   }
+}
+async function enter() {
+  document.body.classList.add("ready");
+  await showMode(location.hash === "#keyless" ? "keyless" : "normal");
+}
+$("create").addEventListener("click", async () => {
+  if (await withSteps($("create"), "steps", "createfail", createWallet)) { await enter(); scrollTo(0, 0); }
+});
+$("createkeyless").addEventListener("click", async () => {
+  if (await withSteps($("createkeyless"), "ksteps", "kfail", createKeyless)) { role = "agent"; await showMode("keyless"); }
 });
 $("restart").addEventListener("click", () => {
-  if (!confirm("Forget this test wallet and create a new one? Its test keys are deleted from this browser.")) return;
+  if (!confirm("Forget these test wallets and create new ones? Their test keys are deleted from this browser.")) return;
   forgetWallet();
   location.reload();
 });
+
+// ---------- paying for an API (HTTP 402) ----------
+async function buy(path, btn) {
+  const log = $("apilog");
+  log.hidden = false;
+  log.textContent = "";
+  const line = (t) => { log.textContent += (log.textContent ? "\n" : "") + t; log.scrollTop = log.scrollHeight; };
+  const all = document.querySelectorAll("[data-api]");
+  all.forEach((b) => (b.disabled = true));
+  try { await agentBuys(path, line, refresh); } catch (e) { line("failed: " + e.message); }
+  all.forEach((b) => (b.disabled = false));
+  refresh();
+}
+
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  if (b.dataset.mode) return showMode(b.dataset.mode);
+  if (b.dataset.api) return buy(b.dataset.api, b);
+  const amount = Number($("amt").value);
+  const go = (name, body, done) => act("/api/" + name, body, b, done);
+  switch (b.dataset.try) {
+    case "drill": return go("drill", {}, "15 XLM left before the freeze, then the next payment was refused (#4113). Now replace the key as the Owner, then unfreeze");
+    case "rotate": return go("rotate", {}, "Agent key replaced: the new key is on the rule, the leaked one is off");
+    case "oldkey": return go("oldkey", {}, "Paid");
+    case "signed": return go("signed", {}, "Paid");
+    case "unsigned": return go("unsigned", {}, "Paid");
+    case "stranger": return go("proposeStranger", { amount, memo: $("memo").value }, "Proposed");
+  }
+});
+
+setRole(role);
+if (loadWallet()) enter();
+setInterval(refresh, 4000);
 </script>
 </body>
 </html>

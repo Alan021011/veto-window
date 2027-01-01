@@ -1,0 +1,124 @@
+// Extra controls of docs/try.html on top of the guardian console: creating the
+// wallet, keyless mode, replacing a leaked key, and paying for an API. Inlined
+// by build-live.mjs at the end of the console's own script.
+
+// ---------- normal / keyless ----------
+const MODE_TEXT = {
+  normal: "The agent's key can pay small amounts by itself. Larger payments wait for a veto.",
+  keyless: "A second account of yours. Its payment rule has no signers, so the agent's key cannot pay: it can only announce payments. Your owner key still controls the account, so keep that one offline in real use.",
+};
+const KEYLESS_NOTE = {
+  guardian: "You are a guardian. Veto an announced payment, or freeze the rule. You can never make one.",
+  agent: "You are the AI agent. Your key can announce payments and nothing else. Try to pay with it.",
+  owner: "You own the account. Yours is the only key with power over it, and it is not part of paying.",
+};
+const isKeyless = () => tryMode() === "keyless";
+
+/** Runs at the end of every refresh(): what reads differently in keyless mode. */
+function afterRefresh() {
+  if (!S || S.mode !== "keyless") return;
+  const budget = xlm(S.limits.max_per_window);
+  $("how1").parentElement.innerHTML = `<b>The agent announces every payment</b> <span id="how1">with a reason. Its key cannot pay.</span>`;
+  $("how2").parentElement.innerHTML = `<b>Every payment waits in public,</b> small ones too, <span id="how2"></span>`;
+  $("how2").textContent = `for about ${S.config.delay_ledgers * SEC_PER_LEDGER} seconds.`;
+  if (!S.frozen && !S.pending.some((p) => S.ledger <= p.expiry_ledger)) {
+    $("headline").textContent = "The agent's key can't pay from here.";
+    $("subline").textContent = "Only a payment that was announced, waited in public and was not vetoed can go out.";
+  }
+  setHtml("rules", `
+    <li><b>${S.signers} signers</b> on the payment rule, read from the chain just now.</li>
+    <li>Every payment waits ${S.config.delay_ledgers} ledgers (about ${S.config.delay_ledgers * SEC_PER_LEDGER} s), small ones too.</li>
+    <li>At most ${budget} XLM a day can leave, even if nobody is watching.</li>
+    <li>Only ${S.limits.recipients.map(who).join(", ")} can be paid.</li>
+    <li>These limits live in the Veto Window contract. Only you, the owner, can change them.</li>`);
+}
+const normalHow = ["how1", "how2"].map((id) => $(id).parentElement.innerHTML);
+function showMode(m) {
+  setTryMode(m);
+  document.body.classList.toggle("keyless", m === "keyless");
+  document.querySelectorAll("[data-mode]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.mode === m)));
+  $("modenote").textContent = MODE_TEXT[m];
+  $("needkeyless").hidden = m !== "keyless" || hasKeyless();
+  $("modebody").hidden = m === "keyless" && !hasKeyless();
+  // Forget what the other account had on screen.
+  S = null; pendingKey = ""; storyKey = ""; historyKey = ""; lastMood = "";
+  vetoedNow.clear(); shownCards.clear(); storySeen.clear();
+  ["how1", "how2"].forEach((id, i) => ($(id).parentElement.innerHTML = normalHow[i]));
+  $("toast").classList.remove("show");
+  $("headline").textContent = "Checking the account…";
+  $("subline").textContent = "Reading the policy from the chain.";
+  $("pending").innerHTML = `<div class="empty">Loading…</div>`;
+  $("story").innerHTML = "";
+  setRole(role);
+  return refresh();
+}
+
+// ---------- long jobs with visible steps ----------
+async function withSteps(btn, listId, failId, job) {
+  const items = [...$(listId).children];
+  btn.disabled = true;
+  $(failId).textContent = "";
+  $(listId).hidden = false;
+  const step = (n) => items.forEach((li, i) => (li.className = i < n ? "done" : i === n ? "doing" : ""));
+  try {
+    await job(step);
+    return true;
+  } catch (e) {
+    console.error(e);
+    $(failId).textContent = `That did not work: ${e.message}. Testnet may be busy: try again.`;
+    return false;
+  } finally {
+    btn.disabled = false;
+    $(listId).hidden = true;
+    step(-1);
+  }
+}
+async function enter() {
+  document.body.classList.add("ready");
+  await showMode(location.hash === "#keyless" ? "keyless" : "normal");
+}
+$("create").addEventListener("click", async () => {
+  if (await withSteps($("create"), "steps", "createfail", createWallet)) { await enter(); scrollTo(0, 0); }
+});
+$("createkeyless").addEventListener("click", async () => {
+  if (await withSteps($("createkeyless"), "ksteps", "kfail", createKeyless)) { role = "agent"; await showMode("keyless"); }
+});
+$("restart").addEventListener("click", () => {
+  if (!confirm("Forget these test wallets and create new ones? Their test keys are deleted from this browser.")) return;
+  forgetWallet();
+  location.reload();
+});
+
+// ---------- paying for an API (HTTP 402) ----------
+async function buy(path, btn) {
+  const log = $("apilog");
+  log.hidden = false;
+  log.textContent = "";
+  const line = (t) => { log.textContent += (log.textContent ? "\n" : "") + t; log.scrollTop = log.scrollHeight; };
+  const all = document.querySelectorAll("[data-api]");
+  all.forEach((b) => (b.disabled = true));
+  try { await agentBuys(path, line, refresh); } catch (e) { line("failed: " + e.message); }
+  all.forEach((b) => (b.disabled = false));
+  refresh();
+}
+
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  if (b.dataset.mode) return showMode(b.dataset.mode);
+  if (b.dataset.api) return buy(b.dataset.api, b);
+  const amount = Number($("amt").value);
+  const go = (name, body, done) => act("/api/" + name, body, b, done);
+  switch (b.dataset.try) {
+    case "drill": return go("drill", {}, "15 XLM left before the freeze, then the next payment was refused (#4113). Now replace the key as the Owner, then unfreeze");
+    case "rotate": return go("rotate", {}, "Agent key replaced: the new key is on the rule, the leaked one is off");
+    case "oldkey": return go("oldkey", {}, "Paid");
+    case "signed": return go("signed", {}, "Paid");
+    case "unsigned": return go("unsigned", {}, "Paid");
+    case "stranger": return go("proposeStranger", { amount, memo: $("memo").value }, "Proposed");
+  }
+});
+
+setRole(role);
+if (loadWallet()) enter();
+setInterval(refresh, 4000);
