@@ -30,7 +30,7 @@ The guardian can only **remove** a payment, never add or speed one up, and it ha
 | Path | What | Author |
 |---|---|---|
 | `contracts/veto-window` | **the Veto Window policy** (`lib.rs`, `storage.rs`) + 33 unit tests (`test.rs`) | this project |
-| `demo/` | Node scripts: deploy everything on testnet (`setup`), run the scenarios (`demo`), guardian web panel (`panel`) | this project |
+| `demo/` | Node scripts: deploy everything on testnet (`setup`), run the scenarios (`demo`), guardian web panel (`panel`), example agent (`agent`) | this project |
 | `docs/THREAT_MODEL.md` | design and threats T1–T15 | this project |
 | `contracts/account`, `ed25519-verifier`, `spending-limit-policy`, `recipient-guard-policy` | **unmodified copies** of OpenZeppelin's `examples/multisig-smart-account` contracts (MIT, tag `v0.9.0-rc.2`), vendored so everything builds from one repo | OpenZeppelin |
 
@@ -59,7 +59,23 @@ npm run demo
 
 # 5. Optional: the guardian panel, a local web page to try it by hand
 npm run panel          # then open http://localhost:8787
+
+# 6. Optional: an example agent paying invoices, one of them prompt-injected
+npm run agent
 ```
+
+### Example agent
+
+`npm run agent` plays an agent paying four invoices with one tool, `payPolicyAware(to, amount)`: it pays directly up to the threshold and proposes anything larger. One invoice was "edited" by a prompt injection (same shop, 90 XLM instead of 35) and one points to a new recipient. A guardian bot vetoes every proposal the owner did not expect. Our run:
+
+| Invoice | What happened | Transaction |
+|---|---|---|
+| coffee beans, 4 XLM | paid at once | [`478c532c…`](https://stellar.expert/explorer/testnet/tx/478c532cfe23dd2257b3b8954d15f467804b1f20fd140277ef90d350af220e48) |
+| monthly hosting, 35 XLM | proposed, let through by the guardian, paid after the window | [`82b55755…`](https://stellar.expert/explorer/testnet/tx/82b55755f0c7cb8acbd82432e89270225a5c86c5d05d4866cc4645d66643702a), [`fbf8fc18…`](https://stellar.expert/explorer/testnet/tx/fbf8fc18a6b3f477256cc4e2e3fd55cc78707b2469a3b8726f827845b2f051b5) |
+| injected "hosting", 90 XLM | proposed, **vetoed** by the guardian bot, never paid | [`1fbd4821…`](https://stellar.expert/explorer/testnet/tx/1fbd48217d9d17ab19cdaefae279b7e6d87e10ddfc8395eaf7d21ec10be93e19), [`21409472…`](https://stellar.expert/explorer/testnet/tx/21409472720ebf17ac53893a774740b8489a0f6280c99456d397a34bd6aa34eb) |
+| new supplier, 6 XLM | refused `#3245` by OpenZeppelin `recipient_guard` | — |
+
+The agent logic is plain code on purpose (anyone can run it without an LLM API key); an LLM agent would call the same `payPolicyAware` tool.
 
 ### Guardian panel
 

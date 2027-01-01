@@ -6,7 +6,8 @@
   "scripts": {
     "setup": "node setup.mjs",
     "demo": "node demo.mjs",
-    "panel": "node panel.mjs"
+    "panel": "node panel.mjs",
+    "agent": "node agent.mjs"
   },
   "engines": { "node": ">=20" },
   "dependencies": {
