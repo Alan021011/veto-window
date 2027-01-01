@@ -142,6 +142,24 @@
     .held .countdown { border-right: 0; padding: 0; text-align: left; grid-row: auto; }
     .money { width: 100%; }
   }
+  /* motion that answers a change (ui-ux-pro-max: 150-300ms, meaning only) */
+  .btn, .presets button, .roles button { min-height: 44px; transition: background-color .18s, border-color .18s, transform .12s; }
+  .presets button { min-height: 36px; }
+  .presets button:hover { background: var(--paper); border-color: var(--ink-2); }
+  .btn:active:not(:disabled), .presets button:active { transform: scale(.97); }
+  .btn.go:hover { background: #156a4c; }
+  .btn .spin { display: inline-block; width: 14px; height: 14px; margin-right: 8px; vertical-align: -2px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin .8s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .held.new { animation: enter .35s cubic-bezier(.2,.8,.3,1.2) both; }
+  @keyframes enter { from { opacity: 0; transform: translateY(12px) scale(.98); } }
+  .held.urgent .countdown .big { color: var(--veto); animation: beat 1s ease-in-out infinite; }
+  .held.urgent .track i { background: var(--veto); }
+  @keyframes beat { 50% { transform: scale(1.06); } }
+  .state.changed { animation: ring .7s ease-out; }
+  @keyframes ring { from { box-shadow: 0 0 0 0 rgba(20,33,61,.28); } to { box-shadow: 0 0 0 14px rgba(20,33,61,0); } }
+  .story li.fresh { animation: fresh 2.4s ease-out; border-radius: 8px; }
+  @keyframes fresh { from { background: #fff4dc; } to { background: transparent; } }
+  .toast .close { float: right; margin-left: 12px; background: none; border: 0; font: inherit; font-weight: 600; color: var(--ink); cursor: pointer; text-decoration: underline; }
   @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 </style>
 </head>
@@ -160,7 +178,7 @@
     </div>
   </div>
 
-  <section class="state" id="state" aria-live="polite">
+  <section class="state" id="state" aria-live="polite" aria-atomic="true">
     <div class="dot" aria-hidden="true"><svg id="stateicon" width="28" height="28" viewBox="0 0 28 28"></svg></div>
     <h1 id="headline">Checking the account…</h1>
     <p id="subline">Reading the policy from the chain.</p>
@@ -279,14 +297,18 @@ function setRole(r) {
   if (S) renderPending();
 }
 
+// Confirmations fade after a while; refusals stay until dismissed.
 function toast(kind, html) {
   const t = $("toast");
   t.className = `toast show ${kind}`;
-  t.innerHTML = html;
+  t.setAttribute("role", kind === "bad" ? "alert" : "status");
+  t.innerHTML = (kind === "bad" ? `<button class="close" type="button">Dismiss</button>` : "") + html;
+  t.querySelector(".close")?.addEventListener("click", () => t.classList.remove("show"));
   clearTimeout(toast.timer);
-  toast.timer = setTimeout(() => t.classList.remove("show"), 12000);
+  if (kind !== "bad") toast.timer = setTimeout(() => t.classList.remove("show"), 12000);
 }
 
+let lastMood = "";
 async function refresh() {
   try {
     S = await (await fetch("/api/state")).json();
@@ -303,19 +325,24 @@ async function refresh() {
 
   const open = S.pending.filter((p) => S.ledger <= p.expiry_ledger);
   const st = $("state");
+  const mood = S.frozen ? "frozen" : open.length ? "hold" : "go";
+  if (lastMood && lastMood !== mood) {
+    st.classList.remove("changed"); void st.offsetWidth; st.classList.add("changed");
+  }
+  lastMood = mood;
   if (S.frozen) {
-    st.className = "state frozen";
+    st.className = "state frozen" + (st.classList.contains("changed") ? " changed" : "");
     $("stateicon").innerHTML = ICON.frozen;
     $("headline").textContent = "Frozen. The agent can't pay anything.";
     $("subline").textContent = "A guardian used the emergency stop. Every payment is refused, small ones too, until the owner unfreezes the agent.";
   } else if (open.length) {
-    st.className = "state hold";
+    st.className = "state hold" + (st.classList.contains("changed") ? " changed" : "");
     $("stateicon").innerHTML = ICON.hold;
     const total = open.reduce((s, p) => s + BigInt(p.amount), 0n);
     $("headline").textContent = `${open.length === 1 ? "One payment" : open.length + " payments"} on hold, ${xlm(total)} XLM`;
     $("subline").textContent = "Read the reason before the timer ends. Any guardian can veto; if nobody does, it pays once.";
   } else {
-    st.className = "state";
+    st.className = "state" + (st.classList.contains("changed") ? " changed" : "");
     $("stateicon").innerHTML = ICON.go;
     $("headline").textContent = "Protected. Nothing is waiting.";
     $("subline").textContent = `The agent pays up to ${xlm(c.threshold)} XLM on its own. Anything larger will show up here first, with its reason and a timer.`;
@@ -352,6 +379,7 @@ function totalDelay(p) {
   const c = S.config;
   return Math.max(c.delay_ledgers, ...c.tiers.filter((t) => BigInt(p.amount) > BigInt(t.above)).map((t) => t.delay_ledgers)) * SEC_PER_LEDGER;
 }
+const shownCards = new Set();
 function renderPending() {
   if (!S) return;
   const rows = S.pending.map((p) => {
@@ -373,7 +401,9 @@ function renderPending() {
         if (!gone && !expired && role === "guardian") acts.push(`<button class="btn veto" data-veto="${p.id}">Veto this payment</button>`);
         if (!gone && !expired && !ready && role === "owner") acts.push(`<button class="btn go" data-approve="${p.id}">Release now</button>`);
         if (!gone && ready && role === "agent") acts.push(`<button class="btn go" data-exec="${p.amount}">Send it</button>`);
-        return `<article class="held ${ready ? "ready" : ""} ${expired ? "expired" : ""} ${vetoedNow.has(String(p.id)) ? "vetoed" : ""}" data-row="${p.id}">
+        const fresh = !shownCards.has(String(p.id));
+        shownCards.add(String(p.id));
+        return `<article class="held ${fresh ? "new" : ""} ${ready ? "ready" : ""} ${expired ? "expired" : ""} ${vetoedNow.has(String(p.id)) ? "vetoed" : ""}" data-row="${p.id}">
           <div class="countdown"><span class="big" data-left>${expired ? "Expired" : ready ? "Ready" : ""}</span><span data-leftlabel>${expired ? "can't be paid" : ready ? "no veto came" : "seconds to veto"}</span></div>
           <div class="what"><span class="num">${xlm(p.amount)} XLM</span> <span class="to">to ${who(p.to)}</span></div>
           <div class="reason ${p.memo ? "" : "none"}">${p.memo ? "“" + esc(p.memo) + "”" : "No reason given"}</div>
@@ -396,6 +426,7 @@ function tick() {
     }
     const left = secondsLeft(p), total = totalDelay(p);
     el.querySelector("[data-left]").textContent = left;
+    el.classList.toggle("urgent", left <= 10);
     el.querySelector("[data-track]").style.width = Math.min(100, 100 * (total - left) / total) + "%";
   }
 }
@@ -403,6 +434,7 @@ setInterval(tick, 1000);
 
 // The story: chain events in plain words, newest first.
 let storyKey = "";
+const storySeen = new Set();
 function sentence(ev) {
   const d = ev.data ?? {};
   switch (ev.name) {
@@ -422,9 +454,12 @@ function renderStory() {
   const items = S.feed.slice(0, 14);
   const key = items.map((f) => f.id).join();
   if (key === storyKey) return;
+  const firstPaint = !storyKey;
   storyKey = key;
   $("story").innerHTML = items.map((ev) => {
-    const [cls, text] = sentence(ev);
+    let [cls, text] = sentence(ev);
+    if (!firstPaint && !storySeen.has(ev.id)) cls += " fresh";
+    storySeen.add(ev.id);
     const when = ev.at ? new Date(ev.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
     return `<li class="${cls}">${text}<span class="when">${when}, ledger ${ev.ledger.toLocaleString()}. <a target="_blank" rel="noopener" href="${S.explorer}/tx/${ev.tx}">See transaction</a></span></li>`;
   }).join("") || `<li>No activity yet.</li>`;
@@ -463,6 +498,8 @@ const REFUSAL = {
 };
 async function act(path, body, btn, done) {
   btn.disabled = true;
+  const label = btn.innerHTML;
+  btn.innerHTML = `<span class="spin" aria-hidden="true"></span>Sending to Stellar…`;
   try {
     const r = await (await fetch(path, { method: "POST", headers: { "content-type": "application/json", "x-vw-token": TOKEN }, body: JSON.stringify(body) })).json();
     if (r.ok) {
@@ -475,6 +512,7 @@ async function act(path, body, btn, done) {
     return r;
   } finally {
     btn.disabled = false;
+    btn.innerHTML = label;
     refresh();
   }
 }
